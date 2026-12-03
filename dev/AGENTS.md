@@ -210,7 +210,10 @@ vendoring note above). What remains:
 
 Registered in `mori_altrep_init`. Numerics
 (`mori_real`/`integer`/`logical`/`raw`/`complex`) share the `mori_vec`
-pattern (SHM-backed data pointer). `mori_string` (`mori_str`) does lazy
+pattern (SHM-backed data pointer) and an `Extract_subset` method
+(`mori_vec_Extract_subset`): read-only in both the SHM-backed and
+materialized (`data2`) states, never materializes, results identical to
+base’s `EXTRACT_SUBSET_LOOP`. `mori_string` (`mori_str`) does lazy
 per-element `Elt` via `Rf_mkCharLenCE`: NA from the validity bitmap
 (`mori_str_valid`), the span `[offsets[i], offsets[i+1])` bounds-checked
 against `str_bytes` (and `INT_MAX`), the encoding byte range-checked;
