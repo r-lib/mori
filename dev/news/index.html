@@ -46,6 +46,7 @@
 <code><a href="../reference/share.html">share()</a></code> now supports S4 objects built on vectors or lists (previously the S4 object bit was silently dropped).</li>
 <li>
 <code><a href="../reference/share.html">share()</a></code> of attribute-heavy objects and nested lists is faster: the write pass no longer re-serializes each element just to measure its size.</li>
+<li>Fixed <code>[</code> subsetting of a shared vector materializing a full private copy (<a href="https://github.com/r-lib/mori/issues/59" class="external-link">#59</a>, <a href="https://github.com/michaelmayer2" class="external-link">@michaelmayer2</a>).</li>
 <li>Fixed type confusion on unserialize when a shared string’s content resembled a shared memory identifier (e.g. a stored <code><a href="../reference/shared_name.html">shared_name()</a></code> value).</li>
 <li>Fixed a forked child process (e.g. <code><a href="https://rdrr.io/r/parallel/mclapply.html" class="external-link">parallel::mclapply</a></code>) unlinking the parent’s live region when garbage-collecting an inherited shared object.</li>
 <li>Fixed <code><a href="../reference/share.html">share()</a></code> leaking its shared memory region when the write failed partway (e.g. on allocation error).</li>

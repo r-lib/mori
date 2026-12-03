@@ -12,6 +12,9 @@
 - [`share()`](https://mori.r-lib.org/dev/reference/share.md) of
   attribute-heavy objects and nested lists is faster: the write pass no
   longer re-serializes each element just to measure its size.
+- Fixed `[` subsetting of a shared vector materializing a full private
+  copy ([\#59](https://github.com/r-lib/mori/issues/59),
+  [@michaelmayer2](https://github.com/michaelmayer2)).
 - Fixed type confusion on unserialize when a shared string’s content
   resembled a shared memory identifier (e.g. a stored
   [`shared_name()`](https://mori.r-lib.org/dev/reference/shared_name.md)
