@@ -23,9 +23,10 @@
 #define MORI_TAG_OWNED "mori_owned"
 
 /* Region header flags word at byte offset 32 of the 64-byte header —
-   bytes [24-31] remain embedder cross-process state, [36-63] reserved.
-   Bit 0 records the S4 object bit, which the layouts otherwise cannot
-   carry. */
+   bytes [24-31] remain embedder cross-process state, [40-55] are the
+   MORH / MORL validity pair (a foreign write sets it), the rest of
+   [36-63] reserved. Bit 0 records the S4 object bit, which the layouts
+   otherwise cannot carry. */
 #define MORI_FLAGS_OFF 32
 #define MORI_FLAG_S4 0x1u
 
@@ -142,7 +143,7 @@ static inline int mori_flags_known(const unsigned char *base) {
   return (flags & ~MORI_FLAG_S4) == 0;
 }
 
-// altrep.c --------------------------------------------------------------------
+// view.c ----------------------------------------------------------------------
 
 void mori_altrep_init(DllInfo *dll, SEXP cache_wraps);
 
@@ -226,6 +227,10 @@ SEXP mori_remote_id(SEXP x);
    identifier are the same truth, so addr/size match the parsed
    identifier's region. */
 mori_shm *mori_chain_shm(SEXP x);
+/* The keeper a vector or string view's data1 pins — the first hop of its
+   chain, whatever it is (a region wrap, a parent view's record, an
+   embedder's own handle). Borrowed; R_NilValue when x is not a view. */
+SEXP mori_keeper(SEXP x);
 /* The terminal directory entry of a path over an open region, and the MORL
    base containing it: every hop re-validated (a VEC entry with attrs_size 0,
    each span bounding the next read — a tag-33 hop fails the VEC check, so a

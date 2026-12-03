@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: v0.2.0 (commit 6e5571185385936ff33aa9416657a7280fead105, 2026-11-12T09:59:46Z)
+   Ref: f8da7a2b09e4537776de53ef56bec599f0fcff03 (commit f8da7a2b09e4537776de53ef56bec599f0fcff03, 2026-12-03T14:37:15Z)
 
    The shared-memory region layer of mori, vendored from libmizu: region
    create/map/unlink over POSIX shm / Win32 file mappings, plus the region
@@ -194,11 +194,11 @@ typedef enum mori_type_e {
 
 #define MORI_REGION_ALIGN64(x) (((x) + 63) & ~(size_t) 63)
 
-/** Staging-policy floors for a binding's stage_fn (not used by the
-   core): SHM_VEC escalates only past max(inline budget, MORI_ZC_FLOOR);
-   the channel's raw floor is higher (the arena copy has no region
-   machinery to amortize) and lifts entirely under the churn signal.
-   Bindings pick their own. */
+/** Staging-policy floors for a binding's stage_fn (the core applies them
+   in mori_stage_raw): SHM_VEC escalates only past max(inline budget,
+   MORI_ZC_FLOOR); the channel's raw floor is higher (the arena copy has
+   no region machinery to amortize) and lifts entirely under the churn
+   signal. Bindings pick their own. */
 #define MORI_ZC_FLOOR     ((size_t) 32768)
 #define MORI_ZC_FLOOR_RAW ((size_t) (256 << 10))
 

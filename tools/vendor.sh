@@ -40,8 +40,8 @@
 
 set -euo pipefail
 
-MIZU_PIN="82fe01b9018c9a0c41e13e99ad64852c767136c2"    # mizu: mizu 0.1.1
-LIBMIZU_PIN="6e5571185385936ff33aa9416657a7280fead105" # libmizu: libmizu 0.2.0
+MIZU_PIN="094f89124d42c8f149d962362fce3f525d28b671"    # mizu: post-0.1.1 (#46)
+LIBMIZU_PIN="f8da7a2b09e4537776de53ef56bec599f0fcff03" # libmizu: post-0.2.0 (#18)
 MIZU_REPO="${MIZU_REPO:-https://github.com/shikokuchuo/mizu}"
 LIBMIZU_REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 DEST="$(cd "$(dirname "$0")/.." && pwd)/src"
@@ -483,16 +483,16 @@ if [ "$do_view" -eq 1 ]; then
   # layout wrappers (mori_create drives mori_layout_size_impl /
   # mori_layout_write directly), the attrs interchange parse/match island,
   # mori_release_now, the remote-leaf directory walk, mori_altrep_fini.
-  strip_range "$DEST/altrep.c" '^void mori_set_wire_hooks\(' '^/\* Embedder attribute-blob hooks'
-  strip_range "$DEST/altrep.c" '^void mori_set_attrs_hooks\(' '^/\* The attr blob'
+  strip_range "$DEST/altrep.c" '^void mori_set_wire_hooks\(' '^static mori_attrs_size_fn mori_attrs_size_hook;$'
+  strip_range "$DEST/altrep.c" '^void mori_set_attrs_hooks\(' '^/\* x is the attributed object'
   strip_range "$DEST/altrep.c" '^int mori_is_int64\(SEXP x\) \{$' '^/\* The ALTREP-tolerant half'
   strip_line  "$DEST/altrep.c" '^R_altrep_class_t mori_u64_class;$'
   strip_range "$DEST/altrep.c" '^// ALTREP uint64 view' '^// ALTSTRING methods'
   strip_range "$DEST/altrep.c" '^size_t mori_layout_size\(SEXP' '^size_t mori_layout_write\('
   strip_range "$DEST/altrep.c" '^/\* A pairlist attribute set as a named list' '^SEXP mori_is_shared\('
-  strip_range "$DEST/altrep.c" '^/\* Fire a view.s armed release record now' '^// Remote-leaf directory walk'
+  strip_range "$DEST/altrep.c" '^void mori_release_now\(SEXP x\) \{$' '^// Remote-leaf directory walk'
   strip_range "$DEST/altrep.c" '^// Remote-leaf directory walk' '^/\* Vec and list classes'
-  strip_range "$DEST/altrep.c" '^  /\* the converting uint64 class' '^  /\* ALTSTRING class \*/'
+  strip_range "$DEST/altrep.c" '^  mori_u64_class = R_make_altreal_class\(' '^  mori_string_class = R_make_altstring_class\('
   grep -q '^void mori_altrep_fini(' "$DEST/altrep.c" || { echo "carve: fini anchor missing in altrep.c" >&2; exit 1; }
   sed -i.carve -e '\|^void mori_altrep_fini(|,$d' "$DEST/altrep.c" && rm -f "$DEST/altrep.c.carve"
 
