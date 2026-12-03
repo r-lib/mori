@@ -1,5 +1,6 @@
 # mori (development version)
 
+* `[` on shared atomic vectors is now as fast as on plain vectors (#60, @michaelmayer2).
 * The C layer is now vendored from mizu (ALTREP view layer) and libmizu (shared-memory region layer) via `tools/vendor.sh`; the string region layout is now Arrow large_utf8-shaped.
 * Region layouts now open with a 64-byte header.
 * `share()` now supports S4 objects built on vectors or lists (previously the S4 object bit was silently dropped).

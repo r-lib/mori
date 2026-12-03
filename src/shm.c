@@ -188,10 +188,6 @@ static int mori_err_classify(long code) {
   }
 }
 
-/* Linux: go through /dev/shm directly to avoid the -lrt link dependency
-   that shm_open/shm_unlink would introduce. macOS has them in libc.
-   Non-static: the writable-attach layer (shm_rw.c) shares it. */
-
 #ifdef __linux__
 
 #include <sys/statvfs.h>
@@ -466,12 +462,10 @@ static int mori_reap_log(const char *path, unsigned long pid,
 }
 #endif
 
-/* Reap orphans of dead creators. Linux scans /dev/shm, where each entry
-   is a region name; macOS scans the registry dir, where each entry is a
-   per-process log (mori_<pid>) whose records name that process's regions.
-   Either way the PID embedded in "mori_<pid>..." drives the liveness test.
-   Returns the removed names as a malloc'd array of *n malloc'd strings
-   (caller frees each, then the array); NULL / *n == 0 if none. */
+/* Linux scans /dev/shm, where each entry is a region name; macOS scans
+   the registry dir, where each entry is a per-process log (mori_<pid>)
+   whose records name that process's regions. Either way the PID embedded
+   in "mori_<pid>..." drives the liveness test. */
 char **mori_shm_reap(int *n) {
   *n = 0;
 
@@ -503,7 +497,7 @@ char **mori_shm_reap(int *n) {
     else
       end2 = (char *) end + 1;
     if (end2 == end + 1 || *end2 != '\0') continue;  /* a lock file */
-    if (mori_pid_alive((pid_t) pid)) continue;       /* creator still alive */
+    if (mori_pid_alive((pid_t) pid)) continue;
 
     char shm_name[MORI_NAME_MAX];                    /* shm name = "/" + entry */
     int wn = snprintf(shm_name, sizeof(shm_name), "/%s", fname);
@@ -526,14 +520,14 @@ char **mori_shm_reap(int *n) {
     char *end;
     long pid = strtol(pid_str, &end, 16);
     if (end == pid_str || *end != '\0') continue;   /* log is "mori_<pid>" */
-    if (mori_pid_alive((pid_t) pid)) continue;       /* live owner: leave its log */
+    if (mori_pid_alive((pid_t) pid)) continue;
 
     char path[PATH_MAX];
     int pn = snprintf(path, sizeof(path), "%s/%s", scan, fname);
     if (pn <= 0 || (size_t) pn >= sizeof(path)) continue;
     if (mori_reap_log(path, (unsigned long) pid, &list, &cap, &count) != 0)
       break;                          /* OOM: leave the log for a later retry */
-    unlink(path);                                /* drop the dead process's log */
+    unlink(path);
   }
   closedir(dir);
   rmdir(scan);                                   /* prune the dir once empty */
@@ -586,8 +580,8 @@ static int mori_create_fail(int fd, const char *name, int code) {
   return mori_err_classify(code);
 }
 
-/* See the internal header. MAP_FIXED over our own PROT_NONE reservation, slop
-   trimmed, so munmap(addr, size) remains the whole teardown. */
+/* MAP_FIXED over our own PROT_NONE reservation, slop trimmed, so
+   munmap(addr, size) remains the whole teardown. */
 void *mori_mmap_aligned(int fd, size_t size, int prot, int flags) {
 #ifdef __linux__
   if (size >= MORI_HUGE_EXTENT) {
@@ -811,9 +805,6 @@ void mori_shm_close_stack(mori_shm *shm, int unlink) {
 
 // Platform-independent error rendering ---------------------------------------
 
-/* Map a failure category to a summary plus an actionable remediation
-   hint ("" where the summary suffices); the caller composes its error
-   message from these. */
 MORI_COLD void mori_err_describe(mori_errcat category, const char **summary,
                       const char **hint) {
   *hint = "";
@@ -841,9 +832,6 @@ MORI_COLD void mori_err_describe(mori_errcat category, const char **summary,
 
 // Platform-independent heap-allocating variants ------------------------------
 
-/* Malloc a mori_shm and create the region into it. Success: *out set,
-   MORI_ERRCAT_NONE. Failure: *out NULL, nothing leaked, returns the
-   failure category. */
 int mori_shm_create_heap(mori_shm **out, size_t size) {
   *out = NULL;
   mori_shm *shm = malloc(sizeof(mori_shm));
@@ -857,7 +845,6 @@ int mori_shm_create_heap(mori_shm **out, size_t size) {
   return MORI_ERRCAT_NONE;
 }
 
-/* Malloc a mori_shm and open an existing SHM region into it. */
 mori_shm *mori_shm_open_heap(const char *name) {
   mori_shm *shm = malloc(sizeof(mori_shm));
   if (shm == NULL) return NULL;
@@ -870,11 +857,8 @@ mori_shm *mori_shm_open_heap(const char *name) {
 
 // Platform-independent host teardown -----------------------------------------
 
-/* Release the host side of a created region — the name (POSIX: unlink) /
-   creator handle (Windows) — without touching the mapping, which
-   mori_shm_close_stack releases. Unlinks only in the creating process: a
-   forked child inherits this teardown for the parent's regions and must
-   not destroy their names. */
+/* Unlinks only in the creating process: a forked child inherits this
+   teardown for the parent's regions and must not destroy their names. */
 void mori_shm_host_release(mori_shm *shm) {
 #ifdef _WIN32
   if (shm->handle != NULL) CloseHandle(shm->handle);
