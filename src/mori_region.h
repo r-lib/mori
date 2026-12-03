@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: v0.1.0 (commit 5012d52cf7dfe5e3adb28288b51423d742b1cbb7, 2026-11-04T17:31:38Z)
+   Ref: v0.2.0 (commit 6e5571185385936ff33aa9416657a7280fead105, 2026-11-12T09:59:46Z)
 
    The shared-memory region layer of mori, vendored from libmizu: region
    create/map/unlink over POSIX shm / Win32 file mappings, plus the region
@@ -606,6 +606,11 @@ mori_shm *mori_shm_open_heap(const char *name);
    that shm_open/shm_unlink would introduce; macOS has them in libc. */
 #ifndef _WIN32
 int mori_shm_os_open(const char *name, int flags, mode_t mode);
+/* The consumer opens' shared half (shm.c, POSIX only): stamp the name,
+   open with oflag, size by fstat, map the whole object. 0 with addr and
+   size set, -1 otherwise; each open form adds its own post-map advice. */
+int mori_shm_map_named(mori_shm *shm, const char *name, int oflag, int prot,
+                      int mapflags);
 #endif
 /* Unmaps only (never frees the struct); unlink != 0 also removes the
    name. The public mori_shm_close wraps this + free. */

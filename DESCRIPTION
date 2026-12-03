@@ -25,6 +25,6 @@ Suggests:
 Config/build/compilation-database: true
 Config/Needs/website: tidyverse/tidytemplate
 Config/roxygen2/markdown: TRUE
-Config/roxygen2/version: 8.1.1
+Config/roxygen2/version: 8.1.2
 Config/testthat/edition: 3
 Encoding: UTF-8

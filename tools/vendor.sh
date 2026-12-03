@@ -40,8 +40,8 @@
 
 set -euo pipefail
 
-MIZU_PIN="d1d28f12e2367b8d4e1e253480cbd9722a7825e4"    # mizu: mizu 0.1.0
-LIBMIZU_PIN="5012d52cf7dfe5e3adb28288b51423d742b1cbb7" # libmizu: libmizu 0.1.0
+MIZU_PIN="82fe01b9018c9a0c41e13e99ad64852c767136c2"    # mizu: mizu 0.1.1
+LIBMIZU_PIN="6e5571185385936ff33aa9416657a7280fead105" # libmizu: libmizu 0.2.0
 MIZU_REPO="${MIZU_REPO:-https://github.com/shikokuchuo/mizu}"
 LIBMIZU_REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 DEST="$(cd "$(dirname "$0")/.." && pwd)/src"
