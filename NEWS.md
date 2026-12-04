@@ -1,15 +1,18 @@
 # mori (development version)
 
-* `[` on shared atomic vectors is now as fast as on plain vectors (#60, @michaelmayer2).
+* Region layout change (breaking): regions are incompatible with those created by mori 0.2.x — processes sharing regions on one machine must run the same mori minor version.
 * The C layer is now vendored from mizu (ALTREP view layer) and libmizu (shared-memory region layer) via `tools/vendor.sh`; the string region layout is now Arrow large_utf8-shaped.
-* Region layouts now open with a 64-byte header.
-* `share()` now supports S4 objects built on vectors or lists (previously the S4 object bit was silently dropped).
-* `share()` of attribute-heavy objects and nested lists is faster: the write pass no longer re-serializes each element just to measure its size.
+* `[` on shared atomic vectors is now as fast as on plain vectors (#60, @michaelmayer2).
 * Fixed `[` subsetting of a shared vector materializing a full private copy (#59, @michaelmayer2).
+* `share()` now supports S4 objects built on vectors or lists (previously the S4 object bit was silently dropped).
+* `share()` of a list or data frame holding an already-shared element now stores a reference to the existing region instead of copying the data — composing shared objects no longer duplicates memory, and the element keeps its original `shared_name()`.
+* `share()` of attribute-heavy objects and nested lists is faster: the write pass no longer re-serializes each element just to measure its size.
+* `map_shared()` now reuses a cached read-only mapping for recently opened regions, so repeated opens of one region are cheaper. A pruned region's name may remain resolvable from this cache until its entry is evicted.
+* `prune_shared()` on macOS now returns only the regions it actually removed (previously it could also report a region that was already gone).
 * Fixed type confusion on unserialize when a shared string's content resembled a shared memory identifier (e.g. a stored `shared_name()` value).
 * Fixed a forked child process (e.g. `parallel::mclapply`) unlinking the parent's live region when garbage-collecting an inherited shared object.
 * Fixed `share()` leaking its shared memory region when the write failed partway (e.g. on allocation error).
-* Corrupted regions now raise a clean R error on `map_shared()` or access instead of reading out of bounds or crashing R.
+* `map_shared()` and element access now fully validate a region's structure, raising a clear R error if it is malformed.
 
 # mori 0.2.2
 
