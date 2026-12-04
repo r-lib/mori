@@ -40,19 +40,26 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="mori-development-version">mori (development version)<a class="anchor" aria-label="anchor" href="#mori-development-version"></a></h2>
-<ul><li>
-<code>[</code> on shared atomic vectors is now as fast as on plain vectors (<a href="https://github.com/r-lib/mori/issues/60" class="external-link">#60</a>, <a href="https://github.com/michaelmayer2" class="external-link">@michaelmayer2</a>).</li>
+<ul><li>Region layout change (breaking): regions are incompatible with those created by mori 0.2.x — processes sharing regions on one machine must run the same mori minor version.</li>
 <li>The C layer is now vendored from mizu (ALTREP view layer) and libmizu (shared-memory region layer) via <code>tools/vendor.sh</code>; the string region layout is now Arrow large_utf8-shaped.</li>
-<li>Region layouts now open with a 64-byte header.</li>
+<li>
+<code>[</code> on shared atomic vectors is now as fast as on plain vectors (<a href="https://github.com/r-lib/mori/issues/60" class="external-link">#60</a>, <a href="https://github.com/michaelmayer2" class="external-link">@michaelmayer2</a>).</li>
+<li>Fixed <code>[</code> subsetting of a shared vector materializing a full private copy (<a href="https://github.com/r-lib/mori/issues/59" class="external-link">#59</a>, <a href="https://github.com/michaelmayer2" class="external-link">@michaelmayer2</a>).</li>
 <li>
 <code><a href="../reference/share.html">share()</a></code> now supports S4 objects built on vectors or lists (previously the S4 object bit was silently dropped).</li>
 <li>
+<code><a href="../reference/share.html">share()</a></code> of a list or data frame holding an already-shared element now stores a reference to the existing region instead of copying the data — composing shared objects no longer duplicates memory, and the element keeps its original <code><a href="../reference/shared_name.html">shared_name()</a></code>.</li>
+<li>
 <code><a href="../reference/share.html">share()</a></code> of attribute-heavy objects and nested lists is faster: the write pass no longer re-serializes each element just to measure its size.</li>
-<li>Fixed <code>[</code> subsetting of a shared vector materializing a full private copy (<a href="https://github.com/r-lib/mori/issues/59" class="external-link">#59</a>, <a href="https://github.com/michaelmayer2" class="external-link">@michaelmayer2</a>).</li>
+<li>
+<code><a href="../reference/map_shared.html">map_shared()</a></code> now reuses a cached read-only mapping for recently opened regions, so repeated opens of one region are cheaper. A pruned region’s name may remain resolvable from this cache until its entry is evicted.</li>
+<li>
+<code><a href="../reference/prune_shared.html">prune_shared()</a></code> on macOS now returns only the regions it actually removed (previously it could also report a region that was already gone).</li>
 <li>Fixed type confusion on unserialize when a shared string’s content resembled a shared memory identifier (e.g. a stored <code><a href="../reference/shared_name.html">shared_name()</a></code> value).</li>
 <li>Fixed a forked child process (e.g. <code><a href="https://rdrr.io/r/parallel/mclapply.html" class="external-link">parallel::mclapply</a></code>) unlinking the parent’s live region when garbage-collecting an inherited shared object.</li>
 <li>Fixed <code><a href="../reference/share.html">share()</a></code> leaking its shared memory region when the write failed partway (e.g. on allocation error).</li>
-<li>Corrupted regions now raise a clean R error on <code><a href="../reference/map_shared.html">map_shared()</a></code> or access instead of reading out of bounds or crashing R.</li>
+<li>
+<code><a href="../reference/map_shared.html">map_shared()</a></code> and element access now fully validate a region’s structure, raising a clear R error if it is malformed.</li>
 </ul></div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.2.2" id="mori-022">mori 0.2.2<a class="anchor" aria-label="anchor" href="#mori-022"></a></h2><p class="text-muted">CRAN release: 2026-07-21</p>
