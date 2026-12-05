@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Vendors mori's C layer from its two upstreams in one pass — the region
-# layer from libmizu, the view layer from mizu — applying the enumerated
-# substitution sets that restore the /mori_ runtime namespace. libmizu is
+# layer from libmizu, the view layer from mizu — applying the literal
+# substitution maps that restore the /mori_ runtime namespace. libmizu is
 # the upstream source of truth for the region layer and mizu for the view
 # layer; mori tracks both. One script, because the pair is one consistent
 # unit: the view layer's region references resolve onto the region header
@@ -9,16 +9,18 @@
 # vendored libmizu records (the pairing mizu was built against).
 #
 # Generated files (never edit by hand; changes go upstream and are pulled by
-# re-running this script):
+# re-running this script — src/VENDOR's hashes are the gate, checked by
+# --check and CI):
 #   src/mori_region.h  assembled from carved libmizu mizu.h / mizu_ext.h / internal.h / api.c sections
-#   src/shm.c          libmizu src/shm.c (public handle API stripped: unused — see the
-#                        carve notes; that also orphans err_tls.c, which is not vendored)
+#   src/shm.c          libmizu src/shm.c (public handle API stripped at its mori-vendor
+#                        markers: unused — that also orphans err_tls.c, which is not vendored)
 #   src/mori.h         mizu src/view.h
 #   src/altrep.c       mizu src/view.c
 #   src/serialize.c    mizu src/serialize.c
+#   src/VENDOR         sha256 manifest over the five files above
 #
 # The view layer also strips the embedder-only surface mori never calls (see
-# the carve block below): the u64 landing class, the attrs interchange
+# the strip block below): the u64 landing class, the attrs interchange
 # parse/match island, the hook setters, the remote-leaf directory walk,
 # mori_release_now, mori_altrep_fini, the exported layout wrappers, and the
 # strict mori_is_int64 — dead code that would otherwise tax every coverage
@@ -26,32 +28,57 @@
 # be carved; they are excluded from coverage instead
 # (tools/coverage-exclusions.R).
 #
+# The carve/strip boundaries are comments in the upstream sources, never
+# code lines: libmizu and mizu carry paired /* mori-vendor: carve|strip
+# begin <key> */ ... /* mori-vendor: carve|strip end <key> */ markers (see
+# their AGENTS.md), which move with the code they bound. Code-line anchors
+# rot as upstream refactors — do not reintroduce them.
+#
+# Substitutions are literal token maps (tools/substitutions-{region,view}.tsv)
+# resolved by tools/substitute.awk in a single left-to-right, longest-match
+# pass — no ordered sed rules, no repair rules. The namespace gates below
+# verify no upstream identifier survives.
+#
 # Usage: tools/vendor.sh [--region-only|--view-only] [--mizu ref] [--libmizu ref]
+#        tools/vendor.sh --check
+#   --check         verify src/ against src/VENDOR's hashes (the
+#                   no-hand-edits gate; no network) and exit
 #   --mizu ref      tag, branch, or full commit SHA for the view layer
 #                   (default: the pin)
 #   --libmizu ref   the same for the region layer (default: the ref mizu's
 #                   vendored libmizu VENDOR file records when the view layer
 #                   is vendored, else the pin)
-#   MIZU_SRC / LIBMIZU_SRC    use local checkouts instead of cloning (must be at ref)
+#   MIZU_SRC / LIBMIZU_SRC    use local checkouts instead of cloning — each
+#                   is verified to be at the requested ref (a stale checkout
+#                   would silently break the mizu/libmizu pairing); a dirty
+#                   checkout additionally needs MIZU_ALLOW_DIRTY=1 /
+#                   LIBMIZU_ALLOW_DIRTY=1 (the stamp records -dirty)
 #   MIZU_REPO / LIBMIZU_REPO  override the upstream clone URLs
+#   MORI_DEST       write to a directory other than ./src (testing)
 #
 # Idempotent. Each layer greps its own output for stray upstream-namespace
-# remnants and fails non-zero on any hit.
+# remnants and fails non-zero on any hit. Failure-atomic: outputs are
+# assembled under a temp dir and moved into place only after the gates
+# pass, so a failed run never leaves a partial generated file.
 
 set -euo pipefail
 
-MIZU_PIN="094f89124d42c8f149d962362fce3f525d28b671"    # mizu: post-0.1.1 (#46)
-LIBMIZU_PIN="f8da7a2b09e4537776de53ef56bec599f0fcff03" # libmizu: post-0.2.0 (#18)
+MIZU_PIN="2794eec95e3f35a7a16e18f6d50a0e582e0898e3"    # mizu: mori-vendor strip markers + NAMED-clean write result
+LIBMIZU_PIN="b37f2b94899cdf9bf312b78b49271fb17d3a1d6b" # libmizu: mori-vendor anchor comments (post-#21)
 MIZU_REPO="${MIZU_REPO:-https://github.com/shikokuchuo/mizu}"
 LIBMIZU_REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
-DEST="$(cd "$(dirname "$0")/.." && pwd)/src"
+SCRIPTDIR="$(cd "$(dirname "$0")" && pwd)"
+DEST="${MORI_DEST:-$SCRIPTDIR/../src}"
+MANIFEST_FILES="altrep.c mori.h mori_region.h serialize.c shm.c"
 
 do_region=1
 do_view=1
+do_check=0
 mizu_ref=""
 libmizu_ref=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --check)       do_check=1 ;;
     --region-only) do_view=0 ;;
     --view-only)   do_region=0 ;;
     --mizu)        mizu_ref="$2"; shift ;;
@@ -60,49 +87,124 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum --text "$@"; else shasum -a 256 "$@"; fi
+}
+
+# --check: the no-hand-edits gate — recompute the manifest hashes and
+# compare. No network, no upstreams involved.
+check_manifest() {
+  local manifest="$DEST/VENDOR" n rc=0 hash file actual
+  [ -f "$manifest" ] || { echo "vendor: no manifest at $manifest — run tools/vendor.sh first" >&2; exit 1; }
+  n="$(grep -cE '^[0-9a-f]{64}  [A-Za-z0-9_.-]+$' "$manifest" || true)"
+  [ "$n" = "5" ] || { echo "vendor: $manifest lists $n files, expected 5" >&2; exit 1; }
+  while read -r hash file; do
+    case "$file" in
+      altrep.c|mori.h|mori_region.h|serialize.c|shm.c) ;;
+      *) echo "vendor: unexpected manifest entry '$file'" >&2; rc=1; continue ;;
+    esac
+    if [ ! -f "$DEST/$file" ]; then
+      echo "vendor: src/$file is missing" >&2; rc=1; continue
+    fi
+    actual="$(cd "$DEST" && sha256 "$file" | awk '{print $1}')"
+    if [ "$actual" != "$hash" ]; then
+      echo "vendor: src/$file differs from the manifest (hand edit? re-vendor with tools/vendor.sh)" >&2
+      rc=1
+    fi
+  done < <(grep -E '^[0-9a-f]{64}  ' "$manifest")
+  [ "$rc" -eq 0 ] && echo "vendor: src/ matches src/VENDOR"
+  return "$rc"
+}
+
+if [ "$do_check" -eq 1 ]; then
+  if [ -n "$mizu_ref$libmizu_ref" ] || [ "$do_region" -eq 0 ] || [ "$do_view" -eq 0 ]; then
+    echo "vendor: --check takes no other flags" >&2; exit 2
+  fi
+  check_manifest
+  exit
+fi
+
 [ -n "$mizu_ref" ] || mizu_ref="$MIZU_PIN"
 
 workdir="$(mktemp -d)"
+stage="$workdir/stage"
+mkdir -p "$stage" "$DEST"
 cleanup() { rm -rf "$workdir"; }
 trap cleanup EXIT
 
-# fetch <repo> <ref> <dirname> [local-src] -> prints the source root: the
-# local checkout unchanged, else a fresh shallow fetch under workdir. A
-# commit SHA is not a ref: fetch it directly (GitHub serves reachable
-# SHAs) — clone --branch only takes branch/tag names.
+# fetch <repo> <ref> <dirname> [local-src] [allow-dirty-var] -> prints the
+# source root: the local checkout unchanged, else a fresh shallow fetch
+# under workdir. A commit SHA is not a ref: fetch it directly (GitHub
+# serves reachable SHAs) — clone --branch only takes branch/tag names.
+# NOTE: functions called via $() run with set -e disabled (no
+# inherit_errexit on bash 3.2), so every fallible step exits explicitly.
 fetch() {
-  local repo="$1" ref="$2" dir="$3" local_src="${4:-}"
-  if [ -n "$local_src" ]; then printf '%s' "$local_src"; return; fi
+  local repo="$1" ref="$2" dir="$3" local_src="${4:-}" allow_dirty_var="${5:-}"
+  if [ -n "$local_src" ]; then
+    local requested head
+    requested="$(git -C "$local_src" rev-parse --verify "${ref}^{commit}" 2>/dev/null)" ||
+      { echo "vendor: ref '$ref' not found in $local_src" >&2; exit 1; }
+    head="$(git -C "$local_src" rev-parse HEAD)" ||
+      { echo "vendor: cannot resolve HEAD in $local_src" >&2; exit 1; }
+    if [ "$head" != "$requested" ]; then
+      echo "vendor: $local_src HEAD $head is not at the requested ref $ref ($requested)" >&2
+      exit 1
+    fi
+    if [ -n "$allow_dirty_var" ] && [ "${!allow_dirty_var:-0}" != "1" ] &&
+       [ -n "$(git -C "$local_src" status --porcelain)" ]; then
+      echo "vendor: $local_src has uncommitted changes; set $allow_dirty_var=1 to opt in (stamped -dirty)" >&2
+      exit 1
+    fi
+    printf '%s' "$local_src"; return
+  fi
   if printf '%s' "$ref" | grep -qE '^[0-9a-f]{40}$'; then
-    git init -q "$workdir/$dir"
-    git -C "$workdir/$dir" remote add origin "$repo"
-    git -C "$workdir/$dir" fetch -q --depth 1 origin "$ref"
-    git -C "$workdir/$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD
+    git init -q "$workdir/$dir" || exit 1
+    git -C "$workdir/$dir" remote add origin "$repo" || exit 1
+    git -C "$workdir/$dir" fetch -q --depth 1 origin "$ref" || exit 1
+    git -C "$workdir/$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD || exit 1
   else
-    git clone -q --depth 1 --branch "$ref" "$repo" "$workdir/$dir"
+    git clone -q --depth 1 --branch "$ref" "$repo" "$workdir/$dir" || exit 1
   fi
   printf '%s' "$workdir/$dir"
 }
 
 # stamp <src_root> <paths...> -> prints "<head-sha> <iso-date> <-dirty?>" for
 # the generated-file headers; -dirty marks a local checkout with uncommitted
-# changes under the given paths.
+# changes under the given paths. The stamp is validated: a failed fetch used
+# to let rev-parse print the literal string "HEAD" into generated headers.
 stamp() {
   local root="$1"; shift
   local commit date
-  commit="$(git -C "$root" rev-parse HEAD)"
-  date="$(git -C "$root" log -1 --format=%cI HEAD)"
+  commit="$(git -C "$root" rev-parse HEAD)" || exit 1
+  date="$(git -C "$root" log -1 --format=%cI HEAD)" || exit 1
+  printf '%s' "$commit" | grep -qE '^[0-9a-f]{40}$' ||
+    { echo "vendor: bad commit stamp '$commit' from $root" >&2; exit 1; }
+  [ -n "$date" ] || { echo "vendor: empty commit date from $root" >&2; exit 1; }
   if [ -n "$(git -C "$root" status --porcelain -- "$@")" ]; then
     commit="$commit-dirty"
   fi
   printf '%s %s' "$commit" "$date"
 }
 
-# Carve a section between banner anchors (end anchor excluded).
+# Carve a section between banner anchors: print from the start anchor's line
+# to just before the first end-anchor match after it. The start anchor must
+# match exactly one line in the file (an ambiguous start silently carves the
+# wrong span); the end anchor's first match after the start decides, so
+# repeated end banners (e.g. __cplusplus guards) are fine.
 carve() {
-  grep -q -- "$2" "$1" || { echo "carve: start boundary '$2' missing in $1" >&2; exit 1; }
-  grep -q -- "$3" "$1" || { echo "carve: end boundary '$3' missing in $1" >&2; exit 1; }
-  sed -n "\|$2|,\|$3|p" "$1" | sed '$d'
+  S="$2" E="$3" awk '
+    $0 ~ ENVIRON["S"] {
+      if (seen) { print "carve: start boundary not unique in " FILENAME ": " ENVIRON["S"] > "/dev/stderr"; exit 1 }
+      seen = 1; start = NR
+    }
+    seen && !done && NR > start && $0 ~ ENVIRON["E"] { done = 1 }
+    seen && !done { print }
+    END {
+      if (!seen) { print "carve: start boundary missing in " FILENAME ": " ENVIRON["S"] > "/dev/stderr"; exit 1 }
+      if (!done) { print "carve: end boundary missing after start in " FILENAME ": " ENVIRON["E"] > "/dev/stderr"; exit 1 }
+    }
+  ' "$1"
 }
 
 # Drop declarations of functions the region layer does not vendor (the
@@ -126,31 +228,110 @@ filter_decls() {
   '
 }
 
-# strip_range <file> <start-re> <end-re>: delete the lines [start, end) —
-# the end anchor's line is kept. Both anchors must be present (fail-safe,
-# same contract as carve()).
-strip_range() {
-  grep -qE -- "$2" "$1" || { echo "carve: start anchor missing in $1: $2" >&2; exit 1; }
-  grep -qE -- "$3" "$1" || { echo "carve: end anchor missing in $1: $3" >&2; exit 1; }
-  S="$2" E="$3" awk '
-    $0 ~ ENVIRON["S"] { inb = 1 }
-    inb && $0 ~ ENVIRON["E"] { inb = 0; print; next }
-    !inb { print }
-  ' "$1" > "$1.carve" && mv "$1.carve" "$1"
+# carve_key <file> <key>: print the lines between the key's paired
+# /* mori-vendor: carve begin <key> */ ... /* mori-vendor: carve end <key> */
+# markers, markers excluded. Both markers must be present and paired
+# (fail-safe, same contract as carve()).
+carve_key() {
+  grep -qF "mori-vendor: carve begin $2 */" "$1" || { echo "carve: begin marker '$2' missing in $1" >&2; exit 1; }
+  grep -qF "mori-vendor: carve end $2 */" "$1" || { echo "carve: end marker '$2' missing in $1" >&2; exit 1; }
+  awk -v key="$2" '
+    function die(msg) { print "carve: " msg " for " key " in " FILENAME > "/dev/stderr"; bad = 1; exit 1 }
+    $0 ~ "^[[:space:]]*/\\* mori-vendor: carve begin " key " \\*/[[:space:]]*$" { if (inb || seen) die("misordered begin marker"); inb = 1; next }
+    $0 ~ "^[[:space:]]*/\\* mori-vendor: carve end " key " \\*/[[:space:]]*$" { if (!inb) die("end marker without begin"); inb = 0; seen = 1; next }
+    inb { print }
+    END { if (bad) exit 1; if (!seen) die("unpaired markers") }
+  ' "$1"
 }
 
-# strip_line <file> <line-re>: delete the single matching line.
-strip_line() {
-  grep -qE -- "$2" "$1" || { echo "carve: line anchor missing in $1: $2" >&2; exit 1; }
-  S="$2" awk '$0 !~ ENVIRON["S"]' "$1" > "$1.carve" && mv "$1.carve" "$1"
+# strip_marked <file>: delete every paired
+# /* mori-vendor: strip begin <key> */ ... /* mori-vendor: strip end <key> */
+# block, markers included. At least one pair must be present; nesting,
+# mismatched keys and unpaired markers fail loudly.
+strip_marked() {
+  awk '
+    function die(msg) { print "strip_marked: " msg " in " FILENAME " line " NR > "/dev/stderr"; bad = 1; exit 1 }
+    /^[[:space:]]*\/\* mori-vendor: strip begin [a-z0-9-]+ \*\/[[:space:]]*$/ {
+      if (key != "") die("nested begin marker")
+      key = $0; gsub(/^[[:space:]]+/, "", key)
+      sub(/^\/\* mori-vendor: strip begin /, "", key); sub(/ \*\/[[:space:]]*$/, "", key)
+      inb = 1; n++
+      next
+    }
+    /^[[:space:]]*\/\* mori-vendor: strip end [a-z0-9-]+ \*\/[[:space:]]*$/ {
+      if (!inb) die("end marker without begin")
+      ekey = $0; gsub(/^[[:space:]]+/, "", ekey)
+      sub(/^\/\* mori-vendor: strip end /, "", ekey); sub(/ \*\/[[:space:]]*$/, "", ekey)
+      if (ekey != key) die("key mismatch: " key " / " ekey)
+      inb = 0; key = ""
+      next
+    }
+    !inb { print }
+    END {
+      if (bad) exit 1
+      if (key != "") { print "strip_marked: unclosed marker " key " in " FILENAME > "/dev/stderr"; exit 1 }
+      if (n == 0) { print "strip_marked: no markers found in " FILENAME > "/dev/stderr"; exit 1 }
+      print "strip_marked: stripped " n " zones from " FILENAME > "/dev/stderr"
+    }
+  ' "$1" > "$1.carve" || { rm -f "$1.carve"; exit 1; }
+  mv "$1.carve" "$1"
+}
+
+# apply_map <map.tsv> <file...>: apply one of the substitution maps in place.
+apply_map() {
+  local map="$1" f
+  shift
+  for f in "$@"; do
+    awk -v mapfile="$SCRIPTDIR/$map" -f "$SCRIPTDIR/substitute.awk" "$f" > "$f.map" || { rm -f "$f.map"; exit 1; }
+    mv "$f.map" "$f"
+  done
+}
+
+# Every generated file carries its own provenance (upstream, ref, commit,
+# date) in a header comment, so the VENDOR manifest only needs hashes.
+prepend_region_header() {
+  {
+    printf '/* Generated from libmizu by tools/vendor.sh — do not edit.\n'
+    printf '   Upstream: %s\n' "$LIBMIZU_REPO"
+    printf '   Ref: %s (commit %s, %s)\n' "$libmizu_ref" "$libmizu_commit" "$libmizu_date"
+    printf '   Source: %s */\n\n' "$1"
+    cat "$2"
+  } > "$2.hdr" && mv "$2.hdr" "$2"
+}
+
+prepend_view_header() {
+  {
+    printf '/* Generated from mizu by tools/vendor.sh — do not edit.\n'
+    printf '   Upstream: %s\n' "$MIZU_REPO"
+    printf '   Ref: %s (commit %s, %s)\n' "$mizu_ref" "$mizu_commit" "$mizu_date"
+    printf '   Source: %s */\n\n' "$1"
+    cat "$2"
+  } > "$2.hdr" && mv "$2.hdr" "$2"
+}
+
+# The manifest is hashes only: provenance rides each file's header.
+write_manifest() {
+  local f
+  for f in $MANIFEST_FILES; do
+    [ -f "$DEST/$f" ] || { echo "vendor: cannot write the manifest — $f missing from $DEST" >&2; exit 1; }
+  done
+  {
+    echo "Vendored C layer — generated by tools/vendor.sh; do not edit."
+    echo "Provenance (upstream, ref, commit, date) rides each file's header."
+    echo "Verify with: tools/vendor.sh --check"
+    echo
+    (cd "$DEST" && sha256 $MANIFEST_FILES)
+  } > "$stage/VENDOR"
+  mv "$stage/VENDOR" "$DEST/VENDOR"
 }
 
 # --- The view layer's upstream is resolved first: the region layer's default
 # ref is read from the libmizu copy mizu vendors (src/vendor/libmizu/VENDOR).
 
 if [ "$do_view" -eq 1 ]; then
-  mizu_root="$(fetch "$MIZU_REPO" "$mizu_ref" mizu "${MIZU_SRC:-}")"
-  read mizu_commit mizu_date <<< "$(stamp "$mizu_root" src)"
+  mizu_root="$(fetch "$MIZU_REPO" "$mizu_ref" mizu "${MIZU_SRC:-}" MIZU_ALLOW_DIRTY)"
+  mizu_stamp="$(stamp "$mizu_root" src)"
+  read mizu_commit mizu_date <<< "$mizu_stamp"
   if [ -z "$libmizu_ref" ] && [ "$do_region" -eq 1 ]; then
     derived="$(sed -n 's/^ref: //p' "$mizu_root/src/vendor/libmizu/VENDOR" 2>/dev/null || true)"
     if [ -n "$derived" ]; then
@@ -164,8 +345,9 @@ fi
 
 if [ "$do_region" -eq 1 ]; then
   [ -n "$libmizu_ref" ] || libmizu_ref="$LIBMIZU_PIN"
-  libmizu_root="$(fetch "$LIBMIZU_REPO" "$libmizu_ref" libmizu "${LIBMIZU_SRC:-}")"
-  read libmizu_commit libmizu_date <<< "$(stamp "$libmizu_root" src include)"
+  libmizu_root="$(fetch "$LIBMIZU_REPO" "$libmizu_ref" libmizu "${LIBMIZU_SRC:-}" LIBMIZU_ALLOW_DIRTY)"
+  libmizu_stamp="$(stamp "$libmizu_root" src include)"
+  read libmizu_commit libmizu_date <<< "$libmizu_stamp"
 
   {
     cat <<EOF
@@ -176,7 +358,7 @@ if [ "$do_region" -eq 1 ]; then
    The shared-memory region layer of mori, vendored from libmizu: region
    create/map/unlink over POSIX shm / Win32 file mappings, plus the region
    wire-format constants and the layout helpers (geometry, validity, NA
-   bitmaps, MIZL directory entries) the vendored view layer resolves onto.
+   bitmaps, MORL directory entries) the vendored view layer resolves onto.
    This header and shm.c are host-language independent. */
 
 #ifndef MORI_REGION_H
@@ -230,6 +412,24 @@ if [ "$do_region" -eq 1 ]; then
 #  define MORI_COLD __attribute__((cold))
 #endif
 
+/* Static-assert spelling and the [24-31] embedder-band offsets: upstream
+   defines both above the carve boundary (the band is its zc refcount
+   protocol; mori only reserves it, writing zero). Re-established here so
+   the carved layout asserts keep the two packages' header word maps
+   pinned to the same geometry. */
+#ifdef __cplusplus
+#  define MORI_STATIC_ASSERT static_assert
+#else
+#  define MORI_STATIC_ASSERT _Static_assert
+#endif
+#define MORI_ZC_REFCOUNT_OFF ((size_t) 24)
+#define MORI_ZC_FLAGS_OFF    ((size_t) 28)
+
+/* Debug assertion (upstream defines it in the internal header, above the
+   carve boundary; live under MIZU_DEBUG only). mori builds are always
+   release — the carved call sites compile out. */
+#define MORI_ASSERT(cond) ((void) 0)
+
 typedef struct mori_shm_s mori_shm;
 
 EOF
@@ -259,7 +459,11 @@ EOF
     # The layout helpers the view layer delegates to (mizu's view.h sees the
     # whole ext tier through internal.h; mori carves just these). Emission
     # order is C declaration order: each helper precedes its callers.
+    carve "$libmizu_root/include/mizu_ext.h" '^// Wire-format helpers' '^/\*\* The small pure helpers over mizu.h.s wire-format conventions'
+    echo
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* The MIZS string block.s four section offsets' '^/\*\* One MIZL directory entry'
+    echo
+    carve "$libmizu_root/include/mizu_ext.h" '^/\*\* One MIZL directory entry plus its validity-table pair' '^/\*\* The string block.s section offsets for n strings'
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* The string block.s section offsets for n strings' '^/\*\* The \[32-35\] format flags word'
     echo
@@ -267,16 +471,12 @@ EOF
     # vendored static build wants the inline, so the definition is carved
     # with the MORI_EXT_INLINE prefix (the mizu.h declaration is filtered
     # out above — a static definition may not follow the extern one).
-    # carve() is banner-delimited and would drop the closing brace, so a
-    # bare sed range keeps the whole function body.
     printf 'MORI_EXT_INLINE '
-    sed -n '\|^size_t mizu_type_elt_size|,\|^}|p' "$libmizu_root/src/api.c"
+    carve_key "$libmizu_root/src/api.c" elt-size
     echo
     # The MIZL directory-entry reader chain the view layer's path walk
-    # resolves onto: the entry struct, the flags/validity/tag helpers, the
-    # per-entry checks, and the bounds-checked accessor.
-    carve "$libmizu_root/include/mizu_ext.h" '^/\*\* One MIZL directory entry plus its validity-table pair' '^/\*\* The string block.s section offsets for n strings'
-    echo
+    # resolves onto: the flags/validity/tag helpers, the per-entry checks,
+    # and the bounds-checked accessor (the entry struct is emitted above).
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* The \[32-35\] format flags word' '^/\*\* The three-state validity pair'
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* The three-state validity pair' '^/\*\* A directory entry.s sexptype'
@@ -289,9 +489,9 @@ EOF
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* One MIZL directory entry.s checks' '^/\*\* The bodies behind the larger dual-form'
     echo
-    carve "$libmizu_root/include/mizu_ext.h" '^MIZU_EXT_INLINE int mizu_ext_mizl_elem_impl' '^MIZU_EXT_INLINE uint64_t mizu_ext_na_build_impl'
+    carve_key "$libmizu_root/include/mizu_ext.h" mizl-elem-impl
     echo
-    carve "$libmizu_root/include/mizu_ext.h" '^MIZU_EXT_INLINE uint64_t mizu_ext_na_build_impl' '^MIZU_EXT_INLINE uint64_t mizu_ext_na_apply_impl'
+    carve_key "$libmizu_root/include/mizu_ext.h" na-build-impl
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* The sentinels-to-bitmap scan' '^/\*\* The bitmap-to-sentinels copy'
     echo
@@ -302,7 +502,7 @@ EOF
     # mori_err_describe), so err_tls.c's declarations are excluded and
     # err_tls.c itself is not vendored. MIZU_COLD, used by shm.c's cold
     # paths, is re-established in the preamble above.
-    carve "$libmizu_root/src/internal.h" '^// Region layer internals' '^/\* Cold annotation' |
+    carve_key "$libmizu_root/src/internal.h" region-internals |
       filter_decls "mizu_region_unlink mizu_shm_open_rw_stack mizu_shm_open_rw_heap mizu_shm_create_populate mizu_shm_open_ro_heap MIZU_ALIGN64"
     echo
     # Only the reaper: the public handle verbs (create/open/close/
@@ -312,75 +512,33 @@ EOF
     carve "$libmizu_root/include/mizu.h" '^/\*\* Reap /mizu_ orphans' '^/\*\* The consumer side of the zc'
     echo
     echo "#endif /* MORI_REGION_H */"
-  } > "$DEST/mori_region.h"
+  } > "$stage/mori_region.h"
 
-  # Strip the public handle API (banner to EOF): unused by the view
-  # layer, and its TLS error record was the sole caller of err_tls.c's
-  # recorder — with both gone the read accessors have no readers either.
-  cp "$libmizu_root/src/shm.c" "$DEST/shm.c"
-  grep -q '^// Public heap API' "$DEST/shm.c" || { echo "vendor: FAIL — shm.c public-API banner missing" >&2; exit 1; }
-  sed -i.bak '\|^// Public heap API|,$d' "$DEST/shm.c"
-  rm -f "$DEST/shm.c.bak"
+  # Strip the public handle API (its mori-vendor strip pair to EOF):
+  # unused by the view layer, and its TLS error record was the sole caller
+  # of err_tls.c's recorder — with both gone the read accessors have no
+  # readers either.
+  cp "$libmizu_root/src/shm.c" "$stage/shm.c"
+  strip_marked "$stage/shm.c"
 
-  # The enumerated substitution set — the only transformation performed.
+  # The literal token map — the only transformation performed (see the
+  # header note). Former sed repair rules (MORI_PYMORI) and ordering
+  # constraints are entries the longest-match pass resolves by length.
+  apply_map substitutions-region.tsv "$stage/mori_region.h" "$stage/shm.c"
 
-  # 1. The user-facing reaper is mori's prune_shared() (the hint string and
-  #    its comment; the C entry point keeps its name via rule 3).
-  # 2. The region name accessor collides with mori's R-facing mori_shm_name
-  #    (SEXP), so it vendors as mori_shm_region_name. Rules 1-2 must run
-  #    before the generic identifier rules.
-  # 3-4. Identifiers and macros, in comments and strings alike (region names,
-  #    the macOS registry-log filename, and the reaper's scan filter all
-  #    derive from the prefix literal). MIZU_ALIGN64 takes a distinctive
-  #    name: the view layer's own MORI_ALIGN64 (a MIZU_VIEW_ rename) would
-  #    otherwise collide with the generic rule's product. The generic MIZU_
-  #    rule double-applies to MIZU_PYMIZU_CODEC_MAGIC's PYMIZU_ infix; the
-  #    last rule repairs the resulting MORI_PYMORI back to MORI_PYMIZU.
-  # 5. Region magics back to MORH/MORS/MORL: mori regions are immortal and
-  #    never refcounted — distinct magics keep the namespaces from aliasing
-  #    under a hand-crafted identifier.
-  # 6. Magic names in banner comments and comment strings, then the
-  #    lowercase layout infixes (mori's helpers are morh_/mors_/morl_,
-  #    matching the view layer's rename convention).
-  # 7. The macOS registry dir.
-  # 8. Includes: the vendored TUs' libmizu headers resolve to the generated
-  #    header here.
-  # 9. Comment mentions of the internal header — the gate forbids the
-  #    literal string anywhere.
-  sed -i.bak \
-    -e 's|mizu_shm_reap()|prune_shared()|g' \
-    -e 's|mizu_shm_name|mori_shm_region_name|g' \
-    -e 's|mizu_|mori_|g' \
-    -e 's|an mori_|a mori_|g' \
-    -e 's|MIZU_ALIGN64|MORI_REGION_ALIGN64|g' \
-    -e 's|MIZU_|MORI_|g' \
-    -e 's|0x4D495A48u|0x4D4F5248u|g' \
-    -e 's|0x4D495A53u|0x4D4F5253u|g' \
-    -e 's|0x4D495A4Cu|0x4D4F524Cu|g' \
-    -e 's|MIZH|MORH|g' \
-    -e 's|MIZS|MORS|g' \
-    -e 's|MIZL|MORL|g' \
-    -e 's|mizh_|morh_|g' \
-    -e 's|mizs_|mors_|g' \
-    -e 's|mizl_|morl_|g' \
-    -e 's|/mizu"|/mori"|g' \
-    -e 's|"internal\.h"|"mori_region.h"|' \
-    -e 's|mizu_ext\.h|mori_region.h|g' \
-    -e 's|mizu\.h|mori_region.h|g' \
-    -e 's|internal\.h|the internal header|g' \
-    -e 's|MORI_PYMORI_CODEC_MAGIC|MORI_PYMIZU_CODEC_MAGIC|g' \
-    "$DEST/mori_region.h" "$DEST/shm.c"
-
-  rm -f "$DEST/mori_region.h.bak" "$DEST/shm.c.bak"
+  # shm.c's provenance header (mori_region.h's rides its preamble above).
+  prepend_region_header "libmizu src/shm.c — the shared-memory region layer of mori." "$stage/shm.c"
 
   # The gate: no stray mizu/MIZU remnants may survive substitution.
   # MORI_PYMIZU_CODEC_MAGIC is the one intentional MIZU_ infix (see the
-  # repair rule above).
+  # map's direct entry).
   if grep -nE 'PYMORI|mizu_|MIZU_|0x4D495A|MIZH|MIZS|MIZL|mizh_|mizs_|mizl_|mizu\.h|mizu_ext\.h|internal\.h' \
-      "$DEST/mori_region.h" "$DEST/shm.c" | grep -v 'MORI_PYMIZU_CODEC_MAGIC'; then
+      "$stage/mori_region.h" "$stage/shm.c" | grep -v 'MORI_PYMIZU_CODEC_MAGIC'; then
     echo "vendor: FAIL — stray mizu remnants above (region layer)" >&2
     exit 1
   fi
+
+  mv "$stage/mori_region.h" "$stage/shm.c" "$DEST/"
 
   echo "vendored libmizu @ $libmizu_ref ($libmizu_commit, $libmizu_date) into $DEST"
 fi
@@ -388,149 +546,59 @@ fi
 # --- View layer (mizu) --------------------------------------------------------
 
 if [ "$do_view" -eq 1 ]; then
-  cp "$mizu_root/src/view.h" "$DEST/mori.h"
-  cp "$mizu_root/src/view.c" "$DEST/altrep.c"
-  cp "$mizu_root/src/serialize.c" "$DEST/serialize.c"
+  cp "$mizu_root/src/view.h" "$stage/mori.h"
+  cp "$mizu_root/src/view.c" "$stage/altrep.c"
+  cp "$mizu_root/src/serialize.c" "$stage/serialize.c"
 
-  # The enumerated substitution set — the only transformation performed.
-
-  # 1. Names the cutover de-stuttered in mizu's namespace map back to their
-  #    historical mori names. Word-boundaried so mizu_view_list_wrap /
-  #    mizu_view_list_class and friends fall through to the generic rules.
-  #    Must run before them. mizu_view_mizl_remote_walk keeps its mizl
-  #    infix, renamed per the layout-helper convention (mizl -> morl).
-  # 2. The view layer's own symbols and macros (the "mizu_view_shm" extptr
-  #    tags and the MIZU_VIEW_H include guard land here too).
-  # 3. The header's own filename, in includes and comments.
-  sed -i.bak \
-    -e 's|mizu_view_mizl_remote_walk|mori_morl_remote_walk|g' \
-    -e 's|mizu_view_check|mori_view_check|g' \
-    -e 's|[[:<:]]mizu_view_list[[:>:]]|mori_list_view|g' \
-    -e 's|[[:<:]]mizu_view_list_s[[:>:]]|mori_list_view_s|g' \
-    -e 's|mizu_view_|mori_|g' \
-    -e 's|MIZU_VIEW_|MORI_|g' \
-    -e 's|view\.h|mori.h|g' \
-    "$DEST/mori.h" "$DEST/altrep.c" "$DEST/serialize.c"
-
-  # 4. Region-layer references rewire onto mori's vendored region layer
-  #    (mori_region.h, assembled from libmizu above). The bare struct type
-  #    matches only when not followed by an identifier character. The
-  #    layout-helper and wire-constant rules must precede the MIZH/MIZS/
-  #    MIZL and lowercase-infix rules, which would otherwise mangle their
-  #    infixes (mizu_mizs_geometry -> mizu_mors_geometry).
-  # 5. The region header include resolves to the assembled header.
-  # 6. ALTREP class names + registering package: a loaded mizu keeps its own
-  #    classes (class identity is name + package + DllInfo).
-  # 7. Error message prefix.
-  sed -i.bak \
-    -e 's|mizu_shm_create_heap|mori_shm_create_heap|g' \
-    -e 's|mizu_shm_open_heap|mori_shm_open_heap|g' \
-    -e 's|mizu_shm_close_stack|mori_shm_close_stack|g' \
-    -e 's|mizu_shm_host_release|mori_shm_host_release|g' \
-    -e 's|mizu_shm_reap|mori_shm_reap|g' \
-    -e 's|mizu_err_describe|mori_err_describe|g' \
-    -e 's|mizu_shm_s|mori_shm_s|g' \
-    -e 's|MIZU_MAGIC_|MORI_MAGIC_|g' \
-    -e 's|MIZU_HEADER_SIZE|MORI_HEADER_SIZE|g' \
-    -e 's|MIZU_NAME_MAX|MORI_NAME_MAX|g' \
-    -e 's|MIZU_PREFIX_LITERAL|MORI_PREFIX_LITERAL|g' \
-    -e 's|"vendor/libmizu/internal\.h"|"mori_region.h"|' \
-    -e 's|[[:<:]]mizu_shm[[:>:]]|mori_shm|g' \
-    -e 's|mizu_mizs_geometry|mori_mors_geometry|g' \
-    -e 's|mizu_mizs_geom|mori_mors_geom|g' \
-    -e 's|mizu_mizh_validity_set|mori_morh_validity_set|g' \
-    -e 's|mizu_mizl_entry|mori_morl_entry|g' \
-    -e 's|mizu_mizl_elem|mori_morl_elem|g' \
-    -e 's|mizu_ext_mizl_ent|mori_ext_morl_ent|g' \
-    -e 's|mizu_ext_na_real_bits|mori_ext_na_real_bits|g' \
-    -e 's|mizu_na_build|mori_na_build|g' \
-    -e 's|mizu_type_e|mori_type_e|g' \
-    -e 's|MIZU_HDR_VALID_OFF|MORI_HDR_VALID_OFF|g' \
-    -e 's|MIZU_HDR_VALID_COUNT|MORI_HDR_VALID_COUNT|g' \
-    -e 's|MIZU_MIZL_S4|MORI_MORL_S4|g' \
-    -e 's|MIZU_NA_INT32|MORI_NA_INT32|g' \
-    -e 's|MIZU_NA_INT64|MORI_NA_INT64|g' \
-    -e 's|MIZU_TYPE_|MORI_TYPE_|g' \
-    -e 's|MIZU_WALK_FAIL|MORI_WALK_FAIL|g' \
-    -e 's|MIZU_INTEROP_MAGIC|MORI_INTEROP_MAGIC|g' \
-    -e 's|MIZU_OPEN_CACHE_MAX|MORI_OPEN_CACHE_MAX|g' \
-    -e 's|mizu_ext\.h|mori_region.h|g' \
-    -e 's|MIZH|MORH|g' \
-    -e 's|MIZS|MORS|g' \
-    -e 's|MIZL|MORL|g' \
-    -e 's|mizh_|morh_|g' \
-    -e 's|mizs_|mors_|g' \
-    -e 's|"mizu_list"|"mori_list"|g' \
-    -e 's|"mizu_real"|"mori_real"|g' \
-    -e 's|"mizu_integer"|"mori_integer"|g' \
-    -e 's|"mizu_logical"|"mori_logical"|g' \
-    -e 's|"mizu_raw"|"mori_raw"|g' \
-    -e 's|"mizu_complex"|"mori_complex"|g' \
-    -e 's|"mizu_string"|"mori_string"|g' \
-    -e 's|, "mizu", dll)|, "mori", dll)|g' \
-    -e 's|"mizu: |"mori: |g' \
-    "$DEST/mori.h" "$DEST/altrep.c" "$DEST/serialize.c"
-
-  rm -f "$DEST/mori.h.bak" "$DEST/altrep.c.bak" "$DEST/serialize.c.bak"
+  # The literal token map — the only transformation performed. The map
+  # rewires the region-layer references onto mori's vendored region layer
+  # (mori_region.h, assembled above) and restores the historical mori names
+  # the mizu cutover de-stuttered; boundary-flagged entries keep the bare
+  # struct names exact so an unenumerated upstream identifier trips the
+  # namespace gate below instead of being silently renamed.
+  apply_map substitutions-view.tsv "$stage/mori.h" "$stage/altrep.c" "$stage/serialize.c"
 
   # Strip the embedder-only surface mori never calls (dead code — see the
-  # header note). Anchors are the post-substitution text. The hook typedefs
-  # and variables stay: live code reads them (they are simply never set).
-
-  # altrep.c: the hook setters (wire/open/attrs triple/attrs parse), the
-  # strict integer64 gate (the _any half serves the layouts), the u64
+  # header note): the hook setters (wire/open/attrs triple/attrs parse),
+  # the strict integer64 gate (the _any half serves the layouts), the u64
   # landing class (section, class handle, registration), the exported
   # layout wrappers (mori_create drives mori_layout_size_impl /
-  # mori_layout_write directly), the attrs interchange parse/match island,
-  # mori_release_now, the remote-leaf directory walk, mori_altrep_fini.
-  strip_range "$DEST/altrep.c" '^void mori_set_wire_hooks\(' '^static mori_attrs_size_fn mori_attrs_size_hook;$'
-  strip_range "$DEST/altrep.c" '^void mori_set_attrs_hooks\(' '^/\* x is the attributed object'
-  strip_range "$DEST/altrep.c" '^int mori_is_int64\(SEXP x\) \{$' '^/\* The ALTREP-tolerant half'
-  strip_line  "$DEST/altrep.c" '^R_altrep_class_t mori_u64_class;$'
-  strip_range "$DEST/altrep.c" '^// ALTREP uint64 view' '^// ALTSTRING methods'
-  strip_range "$DEST/altrep.c" '^size_t mori_layout_size\(SEXP' '^size_t mori_layout_write\('
-  strip_range "$DEST/altrep.c" '^/\* A pairlist attribute set as a named list' '^SEXP mori_is_shared\('
-  strip_range "$DEST/altrep.c" '^void mori_release_now\(SEXP x\) \{$' '^// Remote-leaf directory walk'
-  strip_range "$DEST/altrep.c" '^// Remote-leaf directory walk' '^/\* Vec and list classes'
-  strip_range "$DEST/altrep.c" '^  mori_u64_class = R_make_altreal_class\(' '^  mori_string_class = R_make_altstring_class\('
-  grep -q '^void mori_altrep_fini(' "$DEST/altrep.c" || { echo "carve: fini anchor missing in altrep.c" >&2; exit 1; }
-  sed -i.carve -e '\|^void mori_altrep_fini(|,$d' "$DEST/altrep.c" && rm -f "$DEST/altrep.c.carve"
-
-  # mori.h: the matching declarations (doc comment blocks go with them).
-  # Kept: the hook typedefs and doc comments (the variables are declared
-  # with them), MORI_CACHE_MAX, and the layout comment documenting
-  # mori_layout_write's contract.
-  strip_line  "$DEST/mori.h" '^void mori_altrep_fini\(void\);$'
-  strip_range "$DEST/mori.h" '^/\* The embedder roots a fresh NIL-filled' '^void mori_altrep_init'
-  strip_line  "$DEST/mori.h" '^int mori_is_int64\(SEXP x\);$'
-  strip_line  "$DEST/mori.h" '^size_t mori_layout_size\(SEXP x, int foreign\);$'
-  strip_range "$DEST/mori.h" '^/\* The size pass with the string leaves pre-measured' '^/\* View introspection'
-  strip_range "$DEST/mori.h" '^/\* The converting uint64 class' '^/\* A view that would REF top-level'
-  strip_range "$DEST/mori.h" '^/\* The top-level REF gates. divergence check' '^/\* The region mapping a view.s keeper chain'
-  strip_range "$DEST/mori.h" '^/\* Fire a view.s armed release record now' '^/\* The remote-leaf directory walk'
-  strip_range "$DEST/mori.h" '^/\* The remote-leaf directory walk' '^/\* Embedder wire hooks'
-  strip_line  "$DEST/mori.h" '^void mori_set_wire_hooks\('
-  strip_line  "$DEST/mori.h" '^void mori_set_open_hook\('
-  strip_range "$DEST/mori.h" '^void mori_set_attrs_hooks\(' '^// Alignment macro'
+  # mori_layout_write_plan directly), the attrs interchange parse/match
+  # island, mori_release_now, the remote-leaf directory walk,
+  # mori_altrep_fini. The zones ride mizu's sources as paired mori-vendor
+  # strip markers. Kept: the hook typedefs and variables (live code reads
+  # them — they are simply never set), MORI_CACHE_MAX, the plan typedefs,
+  # and the layout contract comment.
+  strip_marked "$stage/altrep.c"
+  strip_marked "$stage/mori.h"
 
   # The mori_sump comment names the carved wrapper: point it at the pass.
   sed -i.carve -e "s|sums' cursor (mori_layout_size_sums)|sums' cursor (the pre-measured size pass)|" \
-    "$DEST/altrep.c" && rm -f "$DEST/altrep.c.carve"
+    "$stage/altrep.c" && rm -f "$stage/altrep.c.carve"
+
+  # Provenance headers (mori_region.h's rides its assembly preamble).
+  prepend_view_header "the mizu view layer's header." "$stage/mori.h"
+  prepend_view_header "mizu src/view.c — the ALTREP view layer of mori." "$stage/altrep.c"
+  prepend_view_header "mizu src/serialize.c — the exact-size serialize streams." "$stage/serialize.c"
 
   # The carve gate: no stripped symbol may remain anywhere in the layer.
-  if grep -nE 'mori_u64|mori_attrs_match|mori_aparse|mori_attrs_as_list|mori_attrs_list_has|mori_attrs_add_int64_class|mori_attrs_resolve_form|mori_attrs_parse_hook|mori_attrs_parse_fn|mori_set_wire_hooks|mori_set_open_hook|mori_set_attrs_hooks|mori_morl_remote_walk|mori_remote_fn|mori_release_now|mori_altrep_fini|mori_layout_size_sums|mori_layout_size\(|mori_is_int64\(' \
-      "$DEST/mori.h" "$DEST/altrep.c"; then
+  if grep -nE 'mori_u64|mori_attrs_match|mori_aparse|mori_attrs_as_list|mori_attrs_list_has|mori_attrs_add_int64_class|mori_attrs_resolve_form|mori_attrs_parse_hook|mori_attrs_parse_fn|mori_set_wire_hooks|mori_set_open_hook|mori_set_attrs_hooks|mori_morl_remote_walk|mori_remote_fn|mori_release_now|mori_altrep_fini|mori_layout_size_sums|mori_layout_size_plan|mori_layout_size\(|mori_layout_write\(|mori_is_int64\(' \
+      "$stage/mori.h" "$stage/altrep.c"; then
     echo "vendor: FAIL — embedder-surface remnants above (view layer)" >&2
     exit 1
   fi
 
   # The gate: no mizu-namespace reference may remain (a missed identifier
   # fails loud at link time; a missed string forks the namespace silently).
-  if grep -nE 'mizu_view_|MIZU_VIEW_|mizu_shm|MIZU_MAGIC_|MIZU_HEADER_SIZE|MIZU_NAME_MAX|MIZU_PREFIX_LITERAL|MIZU_TYPE_|MIZU_INTEROP_MAGIC|MIZU_OPEN_CACHE_MAX|MIZU_HDR_|MIZU_NA_|MIZU_MIZL|MIZU_WALK|mizu_mizs|mizu_mizh|mizu_mizl|mizu_ext_|mizu_na_build|mizu_type_e|mizu_ext\.h|libmizu|view\.h|MIZH|MIZS|MIZL|mizh_|mizs_|mizl_|"mizu_list"|"mizu_real"|"mizu_integer"|"mizu_logical"|"mizu_raw"|"mizu_complex"|"mizu_string"|"mizu: |, "mizu", dll\)' \
-      "$DEST/mori.h" "$DEST/altrep.c" "$DEST/serialize.c"; then
+  if grep -nE 'mizu_view_|MIZU_|mizu_shm|mizu_mizs|mizu_mizh|mizu_mizl|mizu_ext_|mizu_na_build|mizu_type_e|mizu_ext\.h|libmizu|view\.h|MIZH|MIZS|MIZL|mizh_|mizs_|mizl_|"mizu_list"|"mizu_real"|"mizu_integer"|"mizu_logical"|"mizu_raw"|"mizu_complex"|"mizu_string"|"mizu: |, "mizu", dll\)' \
+      "$stage/mori.h" "$stage/altrep.c" "$stage/serialize.c"; then
     echo "vendor: FAIL — mizu-namespace remnants above (view layer)" >&2
     exit 1
   fi
 
+  mv "$stage/mori.h" "$stage/altrep.c" "$stage/serialize.c" "$DEST/"
+
   echo "vendored mizu @ $mizu_ref ($mizu_commit, $mizu_date) into $DEST"
 fi
+
+write_manifest

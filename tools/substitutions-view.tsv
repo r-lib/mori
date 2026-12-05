@@ -1,0 +1,68 @@
+# View-layer substitution map (mizu -> mori namespace), applied by
+# tools/substitute.awk: literal <from><TAB><to>, one left-to-right pass,
+# longest match at each position, output never rescanned. File order is
+# documentary only. A third field `b` requires non-identifier characters on
+# both sides (so `mizu_view_list` rewrites the bare struct but
+# `mizu_view_list_wrap` falls through to `mizu_view_`, and an unenumerated
+# `mizu_shm_*` identifier survives to trip the namespace gate instead of
+# being silently renamed).
+mizu_view_mizl_remote_walk	mori_morl_remote_walk
+mizu_view_check	mori_view_check
+mizu_view_list_s	mori_list_view_s	b
+mizu_view_list	mori_list_view	b
+mizu_view_	mori_
+MIZU_VIEW_	MORI_
+view.h	mori.h
+mizu_shm_host_release	mori_shm_host_release
+mizu_shm_create_heap	mori_shm_create_heap
+mizu_shm_close_stack	mori_shm_close_stack
+mizu_shm_open_heap	mori_shm_open_heap
+mizu_err_describe	mori_err_describe
+mizu_shm_reap	mori_shm_reap
+mizu_shm_s	mori_shm_s
+mizu_shm	mori_shm	b
+mizu_ext_na_real_bits	mori_ext_na_real_bits
+mizu_mizh_validity_set	mori_morh_validity_set
+mizu_mizs_geometry	mori_mors_geometry
+mizu_ext_mizl_ent	mori_ext_morl_ent
+mizu_mizl_entry	mori_morl_entry
+mizu_mizl_elem	mori_morl_elem
+mizu_mizs_geom	mori_mors_geom
+mizu_na_build	mori_na_build
+mizu_type_e	mori_type_e
+mizu_ext.h	mori_region.h
+MIZU_ZC_REFCOUNT_OFF	MORI_ZC_REFCOUNT_OFF
+MIZU_HDR_VALID_COUNT	MORI_HDR_VALID_COUNT
+MIZU_HDR_VALID_OFF	MORI_HDR_VALID_OFF
+MIZU_PREFIX_LITERAL	MORI_PREFIX_LITERAL
+MIZU_INTEROP_MAGIC	MORI_INTEROP_MAGIC
+MIZU_OPEN_CACHE_MAX	MORI_OPEN_CACHE_MAX
+MIZU_HEADER_SIZE	MORI_HEADER_SIZE
+MIZU_TEST_HOOKS	MORI_TEST_HOOKS
+MIZU_TEST_VIEW_	MORI_TEST_VIEW_
+MIZU_NA_INT32	MORI_NA_INT32
+MIZU_NA_INT64	MORI_NA_INT64
+MIZU_WALK_FAIL	MORI_WALK_FAIL
+MIZU_NAME_MAX	MORI_NAME_MAX
+MIZU_ASSERT	MORI_ASSERT
+MIZU_MAGIC_	MORI_MAGIC_
+MIZU_MIZH_	MORI_MORH_
+MIZU_MIZS_	MORI_MORS_
+MIZU_MIZL_	MORI_MORL_
+MIZU_TYPE_	MORI_TYPE_
+MIZU_CAP_	MORI_CAP_
+MIZH	MORH
+MIZS	MORS
+MIZL	MORL
+mizh_	morh_
+mizs_	mors_
+"vendor/libmizu/internal.h"	"mori_region.h"
+"mizu_integer"	"mori_integer"
+"mizu_logical"	"mori_logical"
+"mizu_complex"	"mori_complex"
+"mizu_string"	"mori_string"
+"mizu_list"	"mori_list"
+"mizu_real"	"mori_real"
+"mizu_raw"	"mori_raw"
+"mizu: 	"mori: 
+, "mizu", dll)	, "mori", dll)

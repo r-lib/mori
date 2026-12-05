@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: f8da7a2b09e4537776de53ef56bec599f0fcff03 (commit f8da7a2b09e4537776de53ef56bec599f0fcff03, 2026-12-03T14:37:15Z)
+   Ref: b37f2b94899cdf9bf312b78b49271fb17d3a1d6b (commit b37f2b94899cdf9bf312b78b49271fb17d3a1d6b, 2026-12-05T12:15:41Z)
 
    The shared-memory region layer of mori, vendored from libmizu: region
    create/map/unlink over POSIX shm / Win32 file mappings, plus the region
@@ -58,6 +58,24 @@
 #else
 #  define MORI_COLD __attribute__((cold))
 #endif
+
+/* Static-assert spelling and the [24-31] embedder-band offsets: upstream
+   defines both above the carve boundary (the band is its zc refcount
+   protocol; mori only reserves it, writing zero). Re-established here so
+   the carved layout asserts keep the two packages' header word maps
+   pinned to the same geometry. */
+#ifdef __cplusplus
+#  define MORI_STATIC_ASSERT static_assert
+#else
+#  define MORI_STATIC_ASSERT _Static_assert
+#endif
+#define MORI_ZC_REFCOUNT_OFF ((size_t) 24)
+#define MORI_ZC_FLAGS_OFF    ((size_t) 28)
+
+/* Debug assertion (upstream defines it in the internal header, above the
+   carve boundary; live under MORI_DEBUG only). mori builds are always
+   release — the carved call sites compile out. */
+#define MORI_ASSERT(cond) ((void) 0)
 
 typedef struct mori_shm_s mori_shm;
 
@@ -156,7 +174,21 @@ typedef enum mori_errcat_e {
 #define MORI_MAGIC_LIST  0x4D4F524Cu  /**< "MORL" */
 #define MORI_HEADER_SIZE 64
 
+MORI_STATIC_ASSERT(MORI_ZC_REFCOUNT_OFF == 24 && MORI_ZC_FLAGS_OFF == 28 &&
+                   MORI_HDR_FLAGS_OFF == 32 && MORI_HDR_VALID_OFF == 40 &&
+                   MORI_HDR_VALID_COUNT == 48,
+                   "the common layout header word map is fixed");
+MORI_STATIC_ASSERT(MORI_ZC_REFCOUNT_OFF + 4 == MORI_ZC_FLAGS_OFF &&
+                   MORI_ZC_FLAGS_OFF + 4 == MORI_HDR_FLAGS_OFF &&
+                   MORI_HDR_FLAGS_OFF + 4 <= MORI_HDR_VALID_OFF &&
+                   MORI_HDR_VALID_OFF + 8 == MORI_HDR_VALID_COUNT &&
+                   MORI_HDR_VALID_COUNT + 8 <= MORI_HEADER_SIZE,
+                   "the common header words fit the reserved band");
+
 #define MORI_NAME_MAX 30  /**< fits Windows worst case + NUL; Darwin PSHMNAMLEN */
+
+MORI_STATIC_ASSERT(MORI_NAME_MAX <= UINT8_MAX,
+                   "the region name length fits its wire-sized byte field");
 
 
 /** Wire type tags, fixed by the wire format (RAWVEC aux, MIZU* layout headers).
@@ -175,12 +207,20 @@ typedef enum mori_type_e {
   MORI_TYPE_INT64 = 32        /**< int64; INT64_MIN is the missing sentinel */
 } mori_type;
 
+MORI_STATIC_ASSERT(MORI_TYPE_STR == 16 && MORI_TYPE_VEC == 19 &&
+                   MORI_TYPE_RAW == 24 && MORI_TYPE_INT64 == 32,
+                   "wire type tags keep their allocated values");
+
 /** The missing-value sentinels of the atomic wire types (the R ABI fixes
    the bit patterns; a binding of any language writes them without R
    headers). Little-endian throughout, as the whole wire format is. */
 #define MORI_NA_INT32     INT32_MIN              /**< NA_integer_ / NA logical */
 #define MORI_NA_INT64     INT64_MIN              /**< NA_integer64_ sentinel */
 #define MORI_NA_REAL_BITS 0x7FF80000000007A2ULL  /**< NA_real_ (a NaN payload) */
+
+MORI_STATIC_ASSERT(MORI_NA_INT32 == INT32_MIN && MORI_NA_INT64 == INT64_MIN &&
+                   MORI_NA_REAL_BITS == 0x7FF80000000007A2ULL,
+                   "missing-value sentinels keep their wire bit patterns");
 
 
 
@@ -194,6 +234,10 @@ typedef enum mori_type_e {
 
 #define MORI_REGION_ALIGN64(x) (((x) + 63) & ~(size_t) 63)
 
+MORI_STATIC_ASSERT(MORI_REGION_ALIGN64(1) == 64 && MORI_REGION_ALIGN64(64) == 64 &&
+                   MORI_REGION_ALIGN64(65) == 128,
+                   "the 64-byte section round-up keeps its boundary geometry");
+
 /** Staging-policy floors for a binding's stage_fn (the core applies them
    in mori_stage_raw): SHM_VEC escalates only past max(inline budget,
    MORI_ZC_FLOOR); the channel's raw floor is higher (the arena copy has
@@ -202,9 +246,15 @@ typedef enum mori_type_e {
 #define MORI_ZC_FLOOR     ((size_t) 32768)
 #define MORI_ZC_FLOOR_RAW ((size_t) (256 << 10))
 
+MORI_STATIC_ASSERT(MORI_ZC_FLOOR < MORI_ZC_FLOOR_RAW,
+                   "the channel raw floor exceeds the general zc floor");
+
 /** The core's consumer SHM_RAW mapping cache size; a binding sizes its
    own view cache to match. */
 #define MORI_OPEN_CACHE_MAX  16
+
+MORI_STATIC_ASSERT(MORI_OPEN_CACHE_MAX == 16,
+                   "binding view caches share the core cache bound");
 
 /** The self-describing stream dispatch byte: payload byte 0 of an INLINE
    frame, where an R native stream carries 'B'/'X'. The core is
@@ -215,6 +265,11 @@ typedef enum mori_type_e {
 #define MORI_PYMIZU_CODEC_MAGIC 0x50u   /**< 'P' */
 #define MORI_INTEROP_MAGIC 0x49u   /**< 'I': the interchange stream (DESIGN.md's
    Interchange codec section) */
+
+MORI_STATIC_ASSERT(MORI_CODEC_MAGIC == 0x52u &&
+                   MORI_PYMIZU_CODEC_MAGIC == 0x50u &&
+                   MORI_INTEROP_MAGIC == 0x49u,
+                   "the first-byte codec registry keeps its allocated magics");
 
 // Language and capability registries ----------------------------------------------
 
@@ -230,6 +285,10 @@ typedef enum mori_type_e {
 #define MORI_LANG_BYTES  1u   /**< the core's bytes binding and test bindings */
 #define MORI_LANG_R      2u
 #define MORI_LANG_PYTHON 3u
+
+MORI_STATIC_ASSERT(MORI_LANG_NONE == 0 && MORI_LANG_BYTES == 1 &&
+                   MORI_LANG_R == 2 && MORI_LANG_PYTHON == 3,
+                   "language identifiers keep their registry values");
 
 /** Reader capabilities: a 32-bit mask, one bit per layout or format
    extension a reader implements beyond the baseline (MORH atomic and
@@ -268,6 +327,12 @@ typedef enum mori_type_e {
    it). The pool word's exact-match join compares the whole word. */
 #define MORI_IDENT(lang, caps) \
   ((uint64_t) (uint8_t) (lang) | ((uint64_t) (uint32_t) (caps) << 32))
+
+MORI_STATIC_ASSERT(MORI_CAP_MORS == 1u && MORI_CAP_ATTRS == 2u &&
+                   MORI_CAP_MORL == 4u,
+                   "the original capability bits keep their wire values");
+MORI_STATIC_ASSERT(MORI_IDENT(2, 5) == (UINT64_C(2) | (UINT64_C(5) << 32)),
+                   "the identity word packs language low and capabilities high");
 
 
 /** Some static inlines below go unused in some TUs; the amalgamation
@@ -314,6 +379,73 @@ MORI_API void mori_err_describe(mori_errcat, const char **summary,
 
 
 
+// Wire-format helpers --------------------------------------------------------------
+
+/** Binding-author names for mori_region.h's layout fields and directory geometry.
+   Additive source macros only: they change no wire byte and export no symbol. */
+#define MORI_MORH_TYPE_OFF       ((size_t) 4)
+#define MORI_MORH_COUNT_OFF      ((size_t) 8)
+#define MORI_MORH_ATTRS_OFF      ((size_t) 16)
+#define MORI_MORS_ATTRS_OFF      ((size_t) 4)
+#define MORI_MORS_COUNT_OFF      ((size_t) 8)
+#define MORI_MORS_STR_SIZE_OFF   ((size_t) 16)
+#define MORI_MORL_COUNT_OFF      ((size_t) 4)
+#define MORI_MORL_ATTRS_OFF      ((size_t) 8)
+#define MORI_MORL_ATTRS_SIZE_OFF ((size_t) 16)
+
+#define MORI_MORL_ENTRY_SIZE ((size_t) 32)
+#define MORI_MORL_DATA_OFFSET_OFF ((size_t) 0)
+#define MORI_MORL_DATA_SIZE_OFF   ((size_t) 8)
+#define MORI_MORL_SEXPTYPE_OFF    ((size_t) 16)
+#define MORI_MORL_ENTRY_ATTRS_SIZE_OFF ((size_t) 20)
+#define MORI_MORL_LENGTH_OFF      ((size_t) 24)
+#define MORI_MORL_ENTRY_OFF(i) \
+  (MORI_HEADER_SIZE + MORI_MORL_ENTRY_SIZE * (size_t) (i))
+
+#define MORI_MORS_OFFSETS_OFF(n) \
+  ((int64_t) MORI_REGION_ALIGN64(((uint64_t) (n) + 7) / 8))
+#define MORI_MORS_ENCODING_OFF(n) \
+  (MORI_MORS_OFFSETS_OFF(n) + \
+   (int64_t) MORI_REGION_ALIGN64(8 * ((uint64_t) (n) + 1)))
+#define MORI_MORS_DATA_OFF(n) \
+  (MORI_MORS_ENCODING_OFF(n) + (int64_t) MORI_REGION_ALIGN64((uint64_t) (n)))
+
+MORI_STATIC_ASSERT(MORI_MORH_TYPE_OFF == 4 && MORI_MORH_COUNT_OFF == 8 &&
+                   MORI_MORH_ATTRS_OFF == 16,
+                   "MORH header fields keep their wire offsets");
+MORI_STATIC_ASSERT(MORI_MORS_ATTRS_OFF == 4 && MORI_MORS_COUNT_OFF == 8 &&
+                   MORI_MORS_STR_SIZE_OFF == 16,
+                   "MORS header fields keep their wire offsets");
+MORI_STATIC_ASSERT(MORI_MORL_COUNT_OFF == 4 && MORI_MORL_ATTRS_OFF == 8 &&
+                   MORI_MORL_ATTRS_SIZE_OFF == 16,
+                   "MORL header fields keep their wire offsets");
+MORI_STATIC_ASSERT(MORI_MORL_ENTRY_SIZE == 32 &&
+                   MORI_MORL_DATA_OFFSET_OFF == 0 && MORI_MORL_DATA_SIZE_OFF == 8 &&
+                   MORI_MORL_SEXPTYPE_OFF == 16 &&
+                   MORI_MORL_ENTRY_ATTRS_SIZE_OFF == 20 &&
+                   MORI_MORL_LENGTH_OFF == 24 && MORI_MORL_ENTRY_OFF(0) == 64 &&
+                   MORI_MORL_ENTRY_OFF(1) == 96,
+                   "MORL directory entries keep their wire geometry");
+MORI_STATIC_ASSERT(MORI_MORS_OFFSETS_OFF(0) == 0 &&
+                   MORI_MORS_ENCODING_OFF(0) == 64 && MORI_MORS_DATA_OFF(0) == 64 &&
+                   MORI_MORS_OFFSETS_OFF(1) == 64 &&
+                   MORI_MORS_ENCODING_OFF(1) == 128 && MORI_MORS_DATA_OFF(1) == 192 &&
+                   MORI_MORS_OFFSETS_OFF(2) == 64 &&
+                   MORI_MORS_ENCODING_OFF(2) == 128 && MORI_MORS_DATA_OFF(2) == 192,
+                   "MORS sections keep their 64-byte geometry");
+
+#define MORI_AUX_HI_SHIFT 8
+#define MORI_AUX_TYPE_MASK ((UINT64_C(1) << MORI_AUX_HI_SHIFT) - 1)
+#define MORI_AUX_PACK(type, hi) \
+  ((uint64_t) (uint32_t) (type) | ((uint64_t) (hi) << MORI_AUX_HI_SHIFT))
+
+MORI_STATIC_ASSERT(MORI_AUX_HI_SHIFT == 8 && MORI_AUX_TYPE_MASK == UINT64_C(0xFF) &&
+                   MORI_TYPE_INT64 < (1 << MORI_AUX_HI_SHIFT) &&
+                   MORI_AUX_PACK(MORI_TYPE_INT64, 27) ==
+                     (UINT64_C(32) | (UINT64_C(27) << 8)),
+                   "aux packs a wire type below the high field");
+
+
 /** The MORS string block's four section offsets from a string count
    (mori_region.h documents the block). data doubles as the size of everything
    before the string bytes. */
@@ -325,18 +457,46 @@ typedef struct mori_mors_geom_s {
 } mori_mors_geom;
 
 
+/** One MORL directory entry plus its validity-table pair (mori_region.h documents
+   the 32-byte entry): mori_morl_elem's out-param. sexptype is the wire
+   value: MORI_MORL_S4 is the S4 bit, the remainder a listed tag. */
+typedef struct mori_morl_entry_s {
+  int64_t data_offset;   /**< 64-byte aligned */
+  int64_t data_size;
+  int32_t sexptype;
+  int32_t attrs_size;
+  int64_t length;
+  int64_t valid[2];      /**< {0, 0} absent, {0, -1} known-NA-free, else
+   {bitmap offset, null count} */
+} mori_morl_entry;
+
+MORI_STATIC_ASSERT(offsetof(mori_morl_entry, data_offset) ==
+                     MORI_MORL_DATA_OFFSET_OFF &&
+                   offsetof(mori_morl_entry, data_size) == MORI_MORL_DATA_SIZE_OFF &&
+                   offsetof(mori_morl_entry, sexptype) == MORI_MORL_SEXPTYPE_OFF &&
+                   offsetof(mori_morl_entry, attrs_size) ==
+                     MORI_MORL_ENTRY_ATTRS_SIZE_OFF &&
+                   offsetof(mori_morl_entry, length) == MORI_MORL_LENGTH_OFF &&
+                   offsetof(mori_morl_entry, valid) == MORI_MORL_ENTRY_SIZE,
+                   "mori_morl_entry prefixes the wire directory entry");
+
+MORI_EXT_INLINE mori_mors_geom mori_ext_mors_geometry_impl(int64_t n) {
+  mori_mors_geom g;
+  g.validity = 0;
+  g.offsets  = MORI_MORS_OFFSETS_OFF(n);
+  g.encoding = g.offsets + (int64_t) MORI_REGION_ALIGN64(8 * ((uint64_t) n + 1));
+  g.data     = g.encoding + (int64_t) MORI_REGION_ALIGN64((uint64_t) n);
+  return g;
+}
+
+
 /** The string block's section offsets for n strings (each section 64-byte
    aligned from the block start). Dual form, like the helpers below. */
 #ifdef MORI_EXT_NO_INLINES
 MORI_API mori_mors_geom mori_mors_geometry(int64_t n);
 #else
 MORI_EXT_INLINE mori_mors_geom mori_mors_geometry(int64_t n) {
-  mori_mors_geom g;
-  g.validity = 0;
-  g.offsets  = (int64_t) MORI_REGION_ALIGN64((uint64_t) (n + 7) / 8);
-  g.encoding = g.offsets + (int64_t) MORI_REGION_ALIGN64(8 * ((uint64_t) n + 1));
-  g.data     = g.encoding + (int64_t) MORI_REGION_ALIGN64((uint64_t) n);
-  return g;
+  return mori_ext_mors_geometry_impl(n);
 }
 #endif
 
@@ -352,20 +512,6 @@ MORI_EXT_INLINE size_t mori_type_elt_size(int type) {
   default:           return 0;
   }
 }
-
-/** One MORL directory entry plus its validity-table pair (mori_region.h documents
-   the 32-byte entry): mori_morl_elem's out-param. sexptype is the wire
-   value: MORI_MORL_S4 is the S4 bit, the remainder a listed tag. */
-typedef struct mori_morl_entry_s {
-  int64_t data_offset;   /**< 64-byte aligned */
-  int64_t data_size;
-  int32_t sexptype;
-  int32_t attrs_size;
-  int64_t length;
-  int64_t valid[2];      /**< {0, 0} absent, {0, -1} known-NA-free, else
-   {bitmap offset, null count} */
-} mori_morl_entry;
-
 
 /** The [32-35] format flags word admits only the assigned S4 bit. */
 MORI_EXT_INLINE int mori_ext_flags_known(const void *base) {
@@ -465,13 +611,8 @@ MORI_EXT_INLINE void mori_morh_validity_set(void *base, int64_t off,
    valid pair. */
 MORI_EXT_INLINE int mori_ext_morl_ent(const void *base, size_t size,
                                      int64_t i, mori_morl_entry *e) {
-  const unsigned char *dir = (const unsigned char *) base +
-    MORI_HEADER_SIZE + 32 * (size_t) i;
-  memcpy(&e->data_offset, dir, 8);
-  memcpy(&e->data_size, dir + 8, 8);
-  memcpy(&e->sexptype, dir + 16, 4);
-  memcpy(&e->attrs_size, dir + 20, 4);
-  memcpy(&e->length, dir + 24, 8);
+  const unsigned char *dir = (const unsigned char *) base + MORI_MORL_ENTRY_OFF(i);
+  memcpy(e, dir, MORI_MORL_ENTRY_SIZE);
   if (e->data_offset < 0 || (e->data_offset & 63) != 0 ||
       e->data_size < 0 ||
       (uint64_t) e->data_offset > (uint64_t) size ||
@@ -494,7 +635,7 @@ MORI_EXT_INLINE int mori_ext_morl_ent(const void *base, size_t size,
     if (e->length < 0 || e->length > body / (int64_t) elt) return -1;
   } else if (tag == MORI_TYPE_STR) {
     if (e->length < 0 || e->length > ((int64_t) 1 << 50) ||
-        mori_mors_geometry(e->length).data > body)
+        MORI_MORS_DATA_OFF(e->length) > body)
       return -1;
   } else if (tag == MORI_TYPE_VEC) {
     if (e->length < 0) return -1;
@@ -512,10 +653,10 @@ MORI_EXT_INLINE int mori_ext_morl_elem_impl(const void *base, size_t size,
   int64_t voff, vcount;
   memcpy(&magic, base, 4);
   if (magic != MORI_MAGIC_LIST) return -1;
-  memcpy(&n32, (const unsigned char *) base + 4, 4);
+  memcpy(&n32, (const unsigned char *) base + MORI_MORL_COUNT_OFF, 4);
   if (n32 < 0 || i < 0 || i >= (int64_t) n32 ||
       (uint64_t) (uint32_t) n32 >
-        ((uint64_t) size - (uint64_t) MORI_HEADER_SIZE) / 32)
+        ((uint64_t) size - (uint64_t) MORI_HEADER_SIZE) / MORI_MORL_ENTRY_SIZE)
     return -1;
   if (!mori_ext_flags_known(base)) return -1;
   if (mori_ext_morl_ent(base, size, i, elem) != 0) return -1;
@@ -551,7 +692,6 @@ MORI_EXT_INLINE int mori_ext_morl_elem_impl(const void *base, size_t size,
   return 0;
 }
 
-
 MORI_EXT_INLINE uint64_t mori_ext_na_build_impl(int type, uint8_t *bitmap,
                                                const void *src, uint64_t n,
                                                uint64_t bit_off) {
@@ -567,7 +707,6 @@ MORI_EXT_INLINE uint64_t mori_ext_na_build_impl(int type, uint8_t *bitmap,
   }
   return nulls;
 }
-
 
 /** The sentinels-to-bitmap scan: bit (bit_off + i) of bitmap records
    element i of src, 1 = present (the MORS string block's convention);
@@ -655,7 +794,6 @@ void mori_log_teardown(void);
 /* Host-side teardown of a created region: releases the SHM name (POSIX:
    unlink) / creator handle (Windows) without touching the mapping. */
 void mori_shm_host_release(mori_shm *shm);
-
 
 /** Reap /mori_ orphans of dead creators. Returns a malloc'd array of malloc'd
    names (free each, then the array), *n the count; NULL when none, including on

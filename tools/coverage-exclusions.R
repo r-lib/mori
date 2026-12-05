@@ -105,7 +105,7 @@ mori_coverage_exclusions <- function(pkg = ".") {
     ),
     block_close(altrep, "^  if \\(foreign\\) \\{$"),
     block_close(altrep, "^  if \\(foreign && type != RAWSXP\\) \\{$"),
-    rel(altrep, "^  if \\(foreign && TYPEOF\\(x\\) != RAWSXP\\)$", 1L, 1L),
+    block_close(altrep, "^  if \\(foreign && TYPEOF\\(x\\) != RAWSXP\\) \\{$"),
     rel(
       altrep,
       "if \\(foreign && type != STRSXP && type != RAWSXP\\) \\{$",
@@ -120,7 +120,6 @@ mori_coverage_exclusions <- function(pkg = ".") {
       0L,
       0L
     ),
-    rel(altrep, "if \\(ok != NULL && !\\*ok\\) return 0;$", 0L, 0L),
     rel(altrep, "if \\(sp != NULL\\) \\{$", 1L, 4L),
     # The unwind cleanup's failure arm.
     rel(altrep, "^static void mori_write_cleanup\\(", 2L, 5L),
@@ -128,7 +127,7 @@ mori_coverage_exclusions <- function(pkg = ".") {
     # armed — the release fire and the attrs blob hook dispatch are dead.
     rel(altrep, "^static inline void mori_release_once\\(", 2L, 4L),
     rel(altrep, "^  if \\(mori_attrs_size_hook != NULL\\) \\{$", 1L, 2L),
-    rel(altrep, "^  if \\(mori_attrs_write_hook != NULL\\) \\{$", 1L, 4L),
+    rel(altrep, "expected = mori_attrs_size_hook != NULL \\?$", 0L, 3L),
     rel(altrep, "mori_attrs_read_hook != NULL\\)$", 0L, 1L)
   )
 
