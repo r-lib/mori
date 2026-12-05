@@ -279,3 +279,22 @@ test_that("a COW-materialized view nested in a new share crosses by value", {
   expect_identical(y$cx[], complex(real = c(0, 2:4), imaginary = c(0, 6:8)))
   expect_identical(y$rw[], as.raw(c(255, 2:10)))
 })
+
+test_that("path-form remote leaves round-trip for every atomic type", {
+  leaves <- list(
+    as.double(1:5),
+    c(TRUE, FALSE, NA),
+    as.raw(1:5),
+    complex(real = 1:3, imaginary = 3:1),
+    c("alpha", "beta", "gamma")
+  )
+  for (leaf in leaves) {
+    x <- share(list(list(leaf)))
+    sub <- x[[1]][[1]]
+    y <- share(list(s = sub))
+    z <- map_shared(shared_name(y))
+    expect_true(is_shared(z$s))
+    expect_identical(shared_name(z$s), shared_name(sub))
+    expect_identical(z$s[], leaf)
+  }
+})

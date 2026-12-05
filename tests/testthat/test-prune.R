@@ -147,9 +147,9 @@ test_that("share() recreates the registry directory on demand", {
   expect_true(dir.exists(dir))
 
   log <- file.path(dir, sprintf("mori_%x", Sys.getpid()))
-  expect_true(file.exists(log))               # this process's registry log
-  recs <- readBin(log, "integer", n = file.size(log) / 4)  # 4-byte counter records
-  expect_true(sub(".*_", "", nm) %in% sprintf("%x", recs))  # recorded for pruning
+  expect_true(file.exists(log)) # this process's registry log
+  recs <- readBin(log, "integer", n = file.size(log) / 4) # 4-byte counter records
+  expect_true(sub(".*_", "", nm) %in% sprintf("%x", recs)) # recorded for pruning
 
   rm(x)
   gc()
@@ -241,6 +241,37 @@ test_that("share() works with TMPDIR unset (confstr fallback)", {
     stderr = TRUE,
     env = c(
       "TMPDIR=",
+      paste0("R_LIBS=", paste(.libPaths(), collapse = .Platform$path.sep))
+    )
+  )
+  expect_true(any(grepl("OK", out, fixed = TRUE)))
+})
+
+test_that("the registry log truncates at a zero crossing past the record floor", {
+  skip_on_os(c("linux", "solaris"))
+  scratch <- tempfile()
+  dir.create(scratch)
+  defer(unlink(scratch, recursive = TRUE))
+
+  # 300 creates is past the C-side 256-record floor: the final zero crossing
+  # truncates the log in place, observable as the file size dropping to 0.
+  rbin <- file.path(R.home("bin"), "R")
+  script <- c(
+    "library(mori)",
+    "for (i in 1:300) x <- share(1:10)",
+    "rm(x)",
+    "gc()",
+    "log <- file.path(Sys.getenv('TMPDIR'), 'mori', sprintf('mori_%x', Sys.getpid()))",
+    "stopifnot(file.exists(log), file.size(log) == 0)",
+    "cat('OK\n')"
+  )
+  out <- system2(
+    rbin,
+    c("--vanilla", "-q", "-e", shQuote(paste(script, collapse = "; "))),
+    stdout = TRUE,
+    stderr = TRUE,
+    env = c(
+      paste0("TMPDIR=", scratch),
       paste0("R_LIBS=", paste(.libPaths(), collapse = .Platform$path.sep))
     )
   )

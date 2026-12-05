@@ -515,3 +515,290 @@ test_that("remote leaf resolves a well-formed reference", {
   ))
   expect_identical(map_shared(name)[[1]][1:3], 1:3)
 })
+
+# Path-form remote leaves ("<name>[1,1]"): the resolved column is validated
+# twice, by mori_walk_path's own reader for the result and by the MIZL
+# directory reader (mori_morl_elem) for the descriptor's claims check. The
+# descriptor's reader is the stricter of the two and the only one that
+# consults a region's header validity pair/table.
+TAG_INT64 <- 32L # class-only integer64: the tag carries the class
+INTSXP <- 13L
+
+# Craft a referenced region whose root's one element is `nested` (an inline
+# child MORL at offset 128), then a parent region whose one element is a
+# remote leaf naming "<ref>[1,1]". `envir` defers the unlinks to the calling
+# test (write_corrupt's default would unlink at this helper's return).
+craft_ref_pair <- function(
+  nested,
+  parent_len,
+  parent_hdr = morl_header(n = 1L),
+  envir = parent.frame()
+) {
+  ref <- write_corrupt(
+    c(
+      morl_header(n = 1L),
+      morl_entry(
+        data_offset = 128L,
+        data_size = length(nested),
+        sexptype = VECSXP,
+        length = 1L
+      ),
+      raw(32L),
+      nested
+    ),
+    envir = envir
+  )
+  id_bytes <- charToRaw(paste0(ref, "[1,1]"))
+  write_corrupt(
+    c(
+      parent_hdr,
+      morl_entry(
+        data_offset = 128L,
+        data_size = length(id_bytes),
+        sexptype = TAG_REF,
+        length = parent_len
+      ),
+      raw(32L),
+      id_bytes,
+      raw(64L)
+    ),
+    envir = envir
+  )
+}
+
+test_that("a path remote leaf errors when the descriptor rejects what the walk accepts", {
+  if (Sys.info()[["sysname"]] != "Linux") {
+    skip("requires file-backed /dev/shm (Linux only)")
+  }
+
+  # The walk checks only that the intermediate's VECSXP claim is in bounds;
+  # the descriptor's reader also enforces 64-byte alignment of data_offset.
+  nested <- c(
+    morl_header(n = 1L),
+    morl_entry(
+      data_offset = 128L,
+      data_size = 8L,
+      sexptype = REALSXP,
+      length = 1L
+    ),
+    raw(32L),
+    writeBin(3.5, raw(), size = 8L)
+  )
+  stopifnot(length(nested) == 136L)
+  ref <- write_corrupt(c(
+    morl_header(n = 1L),
+    morl_entry(
+      data_offset = 136L,
+      data_size = 136L,
+      sexptype = VECSXP,
+      length = 1L
+    ),
+    raw(40L),
+    nested
+  ))
+  id_bytes <- charToRaw(paste0(ref, "[1,1]"))
+  name <- write_corrupt(c(
+    morl_header(n = 1L),
+    morl_entry(
+      data_offset = 128L,
+      data_size = length(id_bytes),
+      sexptype = TAG_REF,
+      length = 1L
+    ),
+    raw(32L),
+    id_bytes,
+    raw(64L)
+  ))
+  expect_error(map_shared(name)[[1]], "invalid MORL remote leaf")
+})
+
+test_that("a path remote leaf honors a validity table on the referenced region", {
+  if (Sys.info()[["sysname"]] != "Linux") {
+    skip("requires file-backed /dev/shm (Linux only)")
+  }
+
+  # Nested header carries a table at offset 128 with one {0, -1} row: the
+  # leaf is known NA-free, matching the parent's {0, -1} claim.
+  nested <- c(
+    morl_header_v(n = 1L, voff = 128L, vcount = 0L),
+    morl_entry(
+      data_offset = 192L,
+      data_size = 16L,
+      sexptype = REALSXP,
+      length = 2L
+    ),
+    raw(32L),
+    c(i64(0L), i64(-1L)),
+    raw(48L),
+    writeBin(c(1.5, 2.5), raw(), size = 8L)
+  )
+  stopifnot(length(nested) == 208L)
+  name <- craft_ref_pair(
+    nested,
+    parent_len = 2L,
+    parent_hdr = morl_header_v(n = 1L, voff = 0L, vcount = -1L)
+  )
+  expect_identical(map_shared(name)[[1]][], c(1.5, 2.5))
+
+  # A bitmap-backed row {192, 0} is equally valid — a {0, 0} parent claim,
+  # which asserts nothing about NAs.
+  nested <- c(
+    morl_header_v(n = 1L, voff = 128L, vcount = 0L),
+    morl_entry(
+      data_offset = 256L,
+      data_size = 16L,
+      sexptype = REALSXP,
+      length = 2L
+    ),
+    raw(32L),
+    c(i64(192L), i64(0L)),
+    raw(48L),
+    c(as.raw(3L), raw(63L)),
+    writeBin(c(1.5, 2.5), raw(), size = 8L)
+  )
+  stopifnot(length(nested) == 272L)
+  name <- craft_ref_pair(nested, parent_len = 2L)
+  expect_identical(map_shared(name)[[1]][], c(1.5, 2.5))
+})
+
+test_that("a path remote leaf errors on a malformed validity table", {
+  if (Sys.info()[["sysname"]] != "Linux") {
+    skip("requires file-backed /dev/shm (Linux only)")
+  }
+
+  dbl <- writeBin(c(1.5, 2.5), raw(), size = 8L)
+
+  # Table offset not 64-byte aligned.
+  name <- craft_ref_pair(
+    c(
+      morl_header_v(n = 1L, voff = 72L, vcount = 0L),
+      morl_entry(
+        data_offset = 192L,
+        data_size = 16L,
+        sexptype = REALSXP,
+        length = 2L
+      ),
+      raw(32L),
+      c(i64(0L), i64(-1L)),
+      raw(48L),
+      dbl
+    ),
+    parent_len = 2L
+  )
+  expect_error(map_shared(name)[[1]], "invalid MORL remote leaf")
+
+  # Table offset beyond the region.
+  name <- craft_ref_pair(
+    c(
+      morl_header_v(n = 1L, voff = 4096L, vcount = 0L),
+      morl_entry(
+        data_offset = 192L,
+        data_size = 16L,
+        sexptype = REALSXP,
+        length = 2L
+      ),
+      raw(32L),
+      c(i64(0L), i64(-1L)),
+      raw(48L),
+      dbl
+    ),
+    parent_len = 2L
+  )
+  expect_error(map_shared(name)[[1]], "invalid MORL remote leaf")
+
+  # A row whose bitmap offset is not 64-byte aligned.
+  name <- craft_ref_pair(
+    c(
+      morl_header_v(n = 1L, voff = 128L, vcount = 0L),
+      morl_entry(
+        data_offset = 192L,
+        data_size = 16L,
+        sexptype = REALSXP,
+        length = 2L
+      ),
+      raw(32L),
+      c(i64(63L), i64(0L)),
+      raw(48L),
+      dbl
+    ),
+    parent_len = 2L
+  )
+  expect_error(map_shared(name)[[1]], "invalid MORL remote leaf")
+
+  # A string leaf claiming a table bitmap: STR rows carry no bitmap.
+  name <- craft_ref_pair(
+    c(
+      morl_header_v(n = 1L, voff = 128L, vcount = 0L),
+      morl_entry(
+        data_offset = 192L,
+        data_size = 192L,
+        sexptype = STRSXP,
+        length = 1L
+      ),
+      raw(32L),
+      c(i64(192L), i64(0L)),
+      raw(48L),
+      str_block(n = 1L, offs = c(0L, 0L), valid = as.raw(1L))
+    ),
+    parent_len = 1L
+  )
+  expect_error(map_shared(name)[[1]], "invalid MORL remote leaf")
+})
+
+test_that("a path remote leaf resolves through a chained reference", {
+  if (Sys.info()[["sysname"]] != "Linux") {
+    skip("requires file-backed /dev/shm (Linux only)")
+  }
+
+  # The terminal entry is itself a remote leaf (tag 33): it resolves
+  # recursively. Its {0, -1} NA-free claim must match the referenced
+  # region's own stamped {0, -1} pair.
+  q <- write_corrupt(c(
+    i32(MORH),
+    i32(INTSXP),
+    i64(5L),
+    i64(0L),
+    raw(16L),
+    i64(0L),
+    i64(-1L),
+    raw(8L),
+    writeBin(1:5, raw(), size = 4L, endian = "little")
+  ))
+  q_bytes <- charToRaw(q)
+  nested <- c(
+    morl_header_v(n = 1L, voff = 0L, vcount = -1L),
+    morl_entry(
+      data_offset = 128L,
+      data_size = length(q_bytes),
+      sexptype = TAG_REF,
+      length = 5L
+    ),
+    raw(32L),
+    q_bytes
+  )
+  name <- craft_ref_pair(nested, parent_len = 5L)
+  expect_identical(map_shared(name)[[1]][], 1:5)
+})
+
+test_that("a path remote leaf resolves an integer64 terminal", {
+  if (Sys.info()[["sysname"]] != "Linux") {
+    skip("requires file-backed /dev/shm (Linux only)")
+  }
+
+  nested <- c(
+    morl_header(n = 1L),
+    morl_entry(
+      data_offset = 128L,
+      data_size = 16L,
+      sexptype = TAG_INT64,
+      length = 2L
+    ),
+    raw(32L),
+    writeBin(c(1, 2), raw(), size = 8L)
+  )
+  stopifnot(length(nested) == 144L)
+  name <- craft_ref_pair(nested, parent_len = 2L)
+  y <- map_shared(name)[[1]]
+  expect_identical(class(y), "integer64")
+  expect_identical(unclass(y[]), c(1, 2))
+})

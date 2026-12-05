@@ -91,3 +91,13 @@ test_that("COW on complex vector preserves SHM", {
   y <- map_shared(nm)
   expect_equal(Re(y[1]), 1)
 })
+
+test_that("a COW-materialized string view nested in a new share crosses by value", {
+  s <- share(c("alpha", "beta"))
+  # order() requests the data pointer, which materializes the view (data2).
+  invisible(order(s))
+  y <- share(list(s = s))
+  z <- map_shared(shared_name(y))
+  expect_true(is_shared(z$s))
+  expect_identical(z$s, c("alpha", "beta"))
+})
