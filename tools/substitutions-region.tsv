@@ -1,0 +1,27 @@
+# Region-layer substitution map (libmizu -> mori namespace), applied by
+# tools/substitute.awk: literal <from><TAB><to>, one left-to-right pass,
+# longest match at each position, output never rescanned. File order is
+# documentary only. What used to need ordering constraints and repair rules
+# is now just length: `an mizu_` beats `mizu_`, `MIZU_PYMIZU_CODEC_MAGIC`
+# beats `MIZU_`, `mizu_ext.h` beats `mizu_`.
+mizu_shm_reap()	prune_shared()
+mizu_shm_name	mori_shm_region_name
+an mizu_	a mori_
+MIZU_PYMIZU_CODEC_MAGIC	MORI_PYMIZU_CODEC_MAGIC
+MIZU_ALIGN64	MORI_REGION_ALIGN64
+mizu_ext.h	mori_region.h
+mizu.h	mori_region.h
+mizu_	mori_
+MIZU_	MORI_
+0x4D495A48u	0x4D4F5248u
+0x4D495A53u	0x4D4F5253u
+0x4D495A4Cu	0x4D4F524Cu
+MIZH	MORH
+MIZS	MORS
+MIZL	MORL
+mizh_	morh_
+mizs_	mors_
+mizl_	morl_
+/mizu"	/mori"
+"internal.h"	"mori_region.h"
+internal.h	the internal header

@@ -1,0 +1,23 @@
+# Drift gate for the vendored C layer: fails when src/ was hand-edited
+# instead of re-vendored (tools/vendor.sh rewrites src/VENDOR's hashes).
+# TODO: once the mori-vendor marker commits land on mizu/libmizu main and
+# the pins in tools/vendor.sh name reachable refs, add a full re-vendor +
+# `git diff --exit-code` job to catch upstream drift too.
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+name: vendor-check
+
+permissions: read-all
+
+jobs:
+  vendor-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Check the vendored layer against its manifest
+        run: bash tools/vendor.sh --check

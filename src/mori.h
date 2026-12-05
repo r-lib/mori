@@ -1,3 +1,8 @@
+/* Generated from mizu by tools/vendor.sh — do not edit.
+   Upstream: https://github.com/shikokuchuo/mizu
+   Ref: 2794eec95e3f35a7a16e18f6d50a0e582e0898e3 (commit 2794eec95e3f35a7a16e18f6d50a0e582e0898e3, 2026-12-05T13:04:05Z)
+   Source: the mizu view layer's header. */
+
 #ifndef MORI_H
 #define MORI_H
 
@@ -16,6 +21,11 @@
 #define MORI_REF_SPAN_MAX    255               /* tag-33 span, per the
                                                        readers and the core's
                                                        identifier grammar */
+_Static_assert(MORI_NAME_MAX + 2 + 11 * MORI_MAX_PATH <
+               MORI_FORMAT_BUFLEN,
+               "the longest formatted path fits its stack buffer");
+_Static_assert(MORI_FORMAT_BUFLEN <= MORI_IDENTIFIER_MAX,
+               "every formatted identifier fits the parser's input cap");
 
 /* External-pointer tag strings (installed once at init). */
 #define MORI_TAG_SHM   "mori_shm"
@@ -83,11 +93,27 @@ typedef struct mori_list_view_s {
   int32_t index;             /* -1 = root, >= 0 = sub-list */
 } mori_list_view;
 
+_Static_assert(offsetof(mori_vec, owned) == 0 &&
+               offsetof(mori_list_view, owned) == 0,
+               "owned view metadata starts with its release record");
+
 // serialize.c -----------------------------------------------------------------
 
 size_t mori_serialize_count(SEXP object);
-size_t mori_serialize_into(unsigned char *dst, SEXP object);
+size_t mori_serialize_into(unsigned char *dst, size_t capacity,
+                                SEXP object);
 SEXP mori_unserialize_from(unsigned char *src, size_t size);
+
+#ifdef MORI_TEST_HOOKS
+#define MORI_TEST_VIEW_SHORT_SERIALIZE 1
+#define MORI_TEST_VIEW_SHORT_STRINGS   2
+#define MORI_TEST_VIEW_SHORT_INTEROP   3
+#define MORI_TEST_VIEW_FAIL_WRITE      4
+#define MORI_TEST_VIEW_FAIL_WRAP       5
+#define MORI_TEST_VIEW_FAIL_RESULT     6
+int mizu_test_view_mode(void);
+void mizu_test_view_created(const mori_shm *shm);
+#endif
 
 static inline size_t mori_sizeof_elt(int type) {
   switch (type) {
@@ -197,14 +223,29 @@ static inline SEXP mori_restore_tail(SEXP view, unsigned char *blob,
    take: an ALTREP node is rejected unless it is a view (rides the
    wire hooks) or mori_altrep_readable (R's S4 data-part wrappers
    qualify; a compact 1:1e8 would materialize through DATAPTR_RO at
-   write). The write emits at most mori_layout_size bytes (exactly
-   when foreign == 0) and zeroes header reserved bytes.
+   write). The write emits at most capacity bytes, raises before any
+   out-of-capacity contiguous write, and zeroes header reserved bytes.
    foreign: the cross-language staging mode — the oracle admits ALTREP
    atomic nodes (the write copies them through *_GET_REGION, never
    expanding the sender's vector) and the write builds the
    validity-bitmap section (mizu.h's [40-47]/[48-55] header words) fused
    after each atomic node's copy, returning the actual bytes used. */
-size_t mori_layout_write(unsigned char *base, SEXP x, int foreign);
+
+typedef struct {
+  size_t size;
+  int interop;
+} mori_attr_size;
+typedef struct {
+  mori_attr_size *v;
+  size_t n, cap, at;
+} mori_layout_plan;
+/* Attribute sizes recorded in pre-order by the size pass and consumed by
+   the write pass. Storage uses R_alloc(), tying the plan to the calling
+   R frame; the write checks both per-blob counts and full consumption. */
+size_t mori_layout_write_plan(unsigned char *base, size_t capacity,
+                                   SEXP x, int foreign,
+                                   mori_layout_plan *plan);
+
 /* View introspection: C-level is_shared, the identifier formatter, the
    identifier parser, and a path walk over an already-open region (keeper
    flows to the returned view's chain). */
@@ -256,6 +297,8 @@ SEXP mori_walk_path(unsigned char *base, int64_t region_size,
    R_NilValue on a malformed identifier; a gone region errors in the
    open. */
 SEXP mori_resolve_id(const char *id, SEXP keeper);
+
+
 /* Embedder wire hooks (optional; set once at embedder load): `emit` fires
    from the Serialized_state methods when an identifier — not a
    materialization — is emitted for a view (the holder set then widens
@@ -282,9 +325,10 @@ typedef mori_shm *(*mori_open_hook_fn)(const char *name);
 /* Embedder attribute-blob hooks (optional; set once at embedder load, as
    a triple). When set, the layout writer offers every non-empty
    attribute set to `size` first: a nonzero return is the blob's encoded
-   size and `write` emits exactly those bytes for the same object (a
-   decline there is a bug, never a fallback); a zero `size` return
-   declines and the blob is an R_Serialize stream, the pre-hook form.
+   size and `write` emits exactly those bytes for the same object within
+   its supplied capacity (a decline or short write is a bug, never a
+   fallback); a zero `size` return declines and the blob is an
+   R_Serialize stream, the pre-hook form.
    Every blob read passes through mori_restore_attrs, which hands
    the embedder's form to `read` (dispatched on the blob's first byte)
    and keeps R_Unserialize for anything else. `read` returns the
@@ -294,9 +338,11 @@ typedef mori_shm *(*mori_open_hook_fn)(const char *name);
    the triple unset keeps R_Serialize both ways and never meets the
    embedder form on read. */
 typedef size_t (*mori_attrs_size_fn)(SEXP x);
-typedef size_t (*mori_attrs_write_fn)(unsigned char *dst, SEXP x);
+typedef size_t (*mori_attrs_write_fn)(unsigned char *dst, size_t capacity,
+                                           SEXP x);
 typedef SEXP (*mori_attrs_read_fn)(SEXP result, const unsigned char *buf,
                                         size_t size);
+
 // Alignment macro and the MORS string block geometry -------------------------
 
 #define MORI_ALIGN64(x) (((x) + 63) & ~(size_t)63)

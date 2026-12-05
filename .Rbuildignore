@@ -14,6 +14,7 @@
 ^LICENSE\.md$
 ^codecov\.yml$
 ^compile_commands\.json$
+^src/VENDOR$
 ^CODE_OF_CONDUCT\.md$
 ^.*\.Rproj$
 ^cran-comments\.md$

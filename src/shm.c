@@ -1,11 +1,10 @@
+/* Generated from libmizu by tools/vendor.sh — do not edit.
+   Upstream: https://github.com/shikokuchuo/libmizu
+   Ref: b37f2b94899cdf9bf312b78b49271fb17d3a1d6b (commit b37f2b94899cdf9bf312b78b49271fb17d3a1d6b, 2026-12-05T12:15:41Z)
+   Source: libmizu src/shm.c — the shared-memory region layer of mori. */
+
 /* The shared-memory region layer: create/map/unlink over POSIX shm or
    Win32 file mappings. */
-
-/* _GNU_SOURCE: glibc hides O_CLOEXEC, MAP_POPULATE, pidfd_open, ...
-   under strict -std=c11; define before any system header. */
-#if defined(__linux__) && !defined(_GNU_SOURCE)
-#  define _GNU_SOURCE
-#endif
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -223,6 +222,11 @@ int mori_shm_os_open(const char *name, int flags, mode_t mode) {
 }
 
 #ifdef __APPLE__
+
+#include <sys/posix_shm.h>
+
+MORI_STATIC_ASSERT(MORI_NAME_MAX <= PSHMNAMLEN + 1,
+                   "region names fit Darwin's shared-memory name bound");
 
 /* macOS has no enumerable SHM namespace (no /dev/shm), so mizu keeps its
    own registry for reaping: one append-only log per process, "mori_<pid>"
