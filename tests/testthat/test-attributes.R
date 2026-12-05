@@ -73,3 +73,15 @@ test_that("map_shared preserves factor", {
   expect_s3_class(y, "factor")
   expect_identical(levels(x), levels(y))
 })
+
+test_that("sharing grows the attribute plan beyond its initial capacity", {
+  x <- setNames(
+    lapply(1:10, function(i) structure(1:3, names = letters[1:3], tag = i)),
+    paste0("el", 1:10)
+  )
+  sx <- share(x)
+  y <- map_shared(shared_name(sx))
+  expect_identical(names(y), names(x))
+  expect_identical(attr(y[[7]], "tag"), 7L)
+  expect_identical(y[[7]][], x[[7]])
+})

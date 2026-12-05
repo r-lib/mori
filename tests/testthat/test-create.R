@@ -50,3 +50,36 @@ test_that("share() errors cleanly when the region is too large to back", {
     "cannot create region \\(requested .*PB\\)"
   )
 })
+
+# RLIMIT_FSIZE governs regular files, so on Linux a zero limit makes the
+# create-time ftruncate fail EFBIG — exercising the "unexpected error"
+# category (neither NOSPACE nor ENOMEM nor a name collision). The limit also
+# raises SIGXFSZ, whose default action terminates the process; an ignored
+# disposition survives exec, so the shell wrapper traps it away first.
+test_that("share() errors cleanly when the file size limit stops the create", {
+  if (Sys.info()[["sysname"]] != "Linux") {
+    skip("RLIMIT_FSIZE governs tmpfs creates (Linux only)")
+  }
+
+  rbin <- file.path(R.home("bin"), "R")
+  script <- paste(
+    "library(mori)",
+    "tryCatch(share(1:10), error = function(e) cat(conditionMessage(e), '\n'))"
+  )
+  out <- system2(
+    "bash",
+    c(
+      "-c",
+      shQuote(paste(
+        "trap '' XFSZ",
+        "ulimit -f 0",
+        paste(shQuote(rbin), "--vanilla", "-q", "-e", shQuote(script)),
+        sep = "; "
+      ))
+    ),
+    stdout = TRUE,
+    stderr = TRUE,
+    env = paste0("R_LIBS=", paste(.libPaths(), collapse = .Platform$path.sep))
+  )
+  expect_true(any(grepl("cannot create region.*unexpected error", out)))
+})
