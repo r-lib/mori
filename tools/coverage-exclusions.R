@@ -30,9 +30,10 @@
 #     mori_unwrap_element's own validation pre-empts the tag default and the
 #     remote-leaf entry checks, the walk pre-empts the n32 guard, and the
 #     string length bound needs an infeasible region;
-#   * platform error arms no test can raise deterministically (shm.c: fcntl
-#     and fstat/mmap failures, the thread-race loser, reap-walk OOM, the
-#     confstr fallback, the pre-fork and exit guards).
+#   * platform error arms no test can raise deterministically (shm.c: the
+#     OTHER errno class, fcntl and fstat/mmap failures, the thread-race
+#     loser, reap-walk OOM, the confstr fallback, the pre-fork and exit
+#     guards).
 #
 # Ranges are located by text anchors, not line numbers, so they track
 # re-vendoring. Every anchor must match exactly as many times as declared:
@@ -275,6 +276,16 @@ mori_coverage_exclusions <- function(pkg = ".") {
     rel(shm, "leave the log for a later retry", 0L, 0L),
     rel(shm, "if \\(fstat\\(fd, &st\\) != 0\\) \\{$", 1L, 2L),
     rel(shm, "if \\(addr == MAP_FAILED\\) \\{$", 1L, 2L),
+    # The OTHER errno class: no test can drive a create into it. RLIMIT_FSIZE
+    # kills R itself at startup via SIGXFSZ, R's startup fd floor refuses
+    # limits low enough for EMFILE (and the 128-connection table caps
+    # self-exhaustion below any workable limit), and EACCES needs root.
+    # (The second match is the Windows classify, not compiled on POSIX.)
+    rel(shm, "return MORI_ERRCAT_OTHER", 0L, 0L, n = 2L),
+    rel(shm, "an unexpected error occurred", 0L, 1L),
+    # ftruncate failure at create: tmpfs and Darwin apply the size
+    # virtually — Linux's statvfs guard and the mmap report the failure.
+    rel(shm, "ftruncate\\(fd, \\(off_t\\) size\\)", 1L, 1L),
     # The confstr fallback to /tmp: confstr does not fail on macOS.
     rel(shm, "\"%s\", \"/tmp\"", 0L, 2L),
     # close_stack's unlink arm: the only unlink = 1 caller is the
