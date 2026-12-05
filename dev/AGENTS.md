@@ -33,6 +33,7 @@ R CMD build .
 R CMD check --no-manual --compact-vignettes=gs+qpdf mori_*.tar.gz   # matches CI
 bash tools/vendor.sh                    # re-vendor both layers: region (shm.c, mori_region.h) from libmizu, view (mori.h, altrep.c, serialize.c) from mizu
 bash tools/vendor.sh --region-only      # region layer only; --view-only for the view layer; --mizu/--libmizu override the refs
+bash tools/vendor.sh --check            # drift gate: recompute src/VENDOR's hashes and compare (no network)
 ```
 
 - `Config/build/compilation-database: true` in DESCRIPTION →
@@ -42,36 +43,65 @@ bash tools/vendor.sh --region-only      # region layer only; --view-only for the
   `rm src/*.o src/*.so` before reinstalling — stale objects linked
   against old struct layouts cause sizeof mismatches and garbage fields.
 - `src/shm.c` and `src/mori_region.h` are vendored from libmizu by
-  `tools/vendor.sh` (pinned ref, enumerated substitutions, self-grep
-  gate) — never edit them by hand; changes go upstream to libmizu and
-  are pulled by re-running the script. shm.c vendors without its public
-  handle API (banner-to-EOF strip) and err_tls.c not at all: the view
-  layer drives the stack/heap ext tier and reads the `mori_shm` struct
-  fields directly, and the TLS error slot is embedder surface mori never
-  reads — region failures are reported via `mori_err_describe`.
-  `mori_region.h` also carries the carved wire-format helpers
-  (`mori_mors_geometry`, `mori_morh_validity_set`, `mori_na_build`, the
-  MIZL directory-entry reader `mori_morl_elem` and its chain, the type
-  tags) the view layer resolves onto.
+  `tools/vendor.sh` (pinned ref, token-map substitution, self-grep gate)
+  — never edit them by hand; changes go upstream to libmizu and are
+  pulled by re-running the script. shm.c vendors without its public
+  handle API (strip-marker-to-EOF delete) and err_tls.c not at all: the
+  view layer drives the stack/heap ext tier and reads the `mori_shm`
+  struct fields directly, and the TLS error slot is embedder surface
+  mori never reads — region failures are reported via
+  `mori_err_describe`. `mori_region.h` also carries the carved
+  wire-format helpers (`mori_mors_geometry`, `mori_morh_validity_set`,
+  `mori_na_build`, the MIZL directory-entry reader `mori_morl_elem` and
+  its chain, the type tags) the view layer resolves onto.
 - `src/mori.h`, `src/altrep.c` and `src/serialize.c` — the view layer:
   the ALTREP consumer classes, the MORH/MORS/MORL layout oracle/writer,
   and the exact-size serialize streams — are vendored from **mizu** by
-  the same script (pinned ref, the reverse substitution set, self-grep
-  gate). The layouts have a single home: the canonical layer is
-  first-class code in mizu and mori tracks it, so the byte format cannot
-  drift between the two packages. Never edit these files by hand either;
+  the same script (pinned ref, the reverse token map, self-grep gate).
+  The layouts have a single home: the canonical layer is first-class
+  code in mizu and mori tracks it, so the byte format cannot drift
+  between the two packages. Never edit these files by hand either;
   changes go upstream to mizu. After substitution the script strips the
-  embedder-only surface mori never calls (anchored range deletes plus a
-  carve gate; see the carve block in `tools/vendor.sh`): the u64 landing
-  class, the attrs interchange parse/match island, the hook setters, the
-  remote-leaf directory walk, `mori_release_now`, `mori_altrep_fini`,
-  the exported layout wrappers
-  (`mori_layout_size`/`mori_layout_size_sums`), and the strict
-  `mori_is_int64`. What remains of the embedder hooks is the typedefs
-  and always-NULL statics that live code reads. Unless `--libmizu` is
-  given, the region layer’s ref is derived from the libmizu pin recorded
-  in mizu’s own `src/vendor/libmizu/VENDOR` — the pairing mizu was built
-  against.
+  embedder-only surface mori never calls (marker-delimited zone deletes
+  plus a symbol gate; see the strip block in `tools/vendor.sh`): the u64
+  landing class, the attrs interchange parse/match island, the hook
+  setters, the remote-leaf directory walk, `mori_release_now`,
+  `mori_altrep_fini`, the exported layout wrappers
+  (`mori_layout_size`/`mori_layout_size_sums`/`mori_layout_size_plan`/`mori_layout_write`),
+  and the strict `mori_is_int64`. What remains of the embedder hooks is
+  the typedefs and always-NULL statics that live code reads. Unless
+  `--libmizu` is given, the region layer’s ref is derived from the
+  libmizu pin recorded in mizu’s own `src/vendor/libmizu/VENDOR` — the
+  pairing mizu was built against.
+- **Vendoring anchors are comments, never code lines.** The carve/strip
+  boundaries live in the upstream sources: libmizu and mizu carry paired
+  `/* mori-vendor: carve begin <key> */` /
+  `/* mori-vendor: carve end <key> */` markers around the sections mori
+  extracts, and `/* mori-vendor: strip begin <key> */` /
+  `/* mori-vendor: strip end <key> */` markers around the embedder-only
+  zones mori deletes (libmizu’s section banner comments double as the
+  remaining carve anchors). `tools/vendor.sh` resolves them via
+  `carve_key` / `strip_marked`; a missing marker fails the run loudly,
+  and each upstream’s AGENTS.md documents the markers as load-bearing.
+  Code-line anchors (function definitions, registration calls) rot as
+  upstream refactors — do not reintroduce them; when a zone’s boundaries
+  move, move the markers upstream and re-vendor.
+- **Vendoring mechanics.** Substitutions are literal token maps
+  (`tools/substitutions-{region,view}.tsv`) resolved by
+  `tools/substitute.awk` in a single left-to-right longest-match pass
+  over the original text — no ordered sed rules and no repair rules; an
+  optional third TSV field `b` marks identifier-boundaried tokens.
+  Outputs assemble under a temp dir and move into `src/` only after the
+  namespace gates pass, so a failed run never leaves a partial generated
+  file. Local checkouts via `MIZU_SRC`/`LIBMIZU_SRC` are verified to sit
+  at the requested ref (a stale one would silently break the
+  mizu/libmizu pairing; dirty trees need
+  `MIZU_ALLOW_DIRTY=1`/`LIBMIZU_ALLOW_DIRTY=1`). Every generated file
+  carries a provenance header (upstream, ref, commit, date) and
+  `src/VENDOR` holds the five files’ SHA256s (git-tracked but
+  `.Rbuildignore`d — R CMD check warns on non-source files in `src/`) —
+  `tools/vendor.sh --check` and the `vendor-check` CI workflow enforce
+  the never-edit-by-hand rule.
 
 ## Storage Model
 
@@ -136,14 +166,19 @@ bash tools/vendor.sh --region-only      # region layer only; --view-only for the
     Idempotence required: re-sharing a sub-list view must not allocate a
     fresh root region (would break
     [`shared_name()`](https://mori.r-lib.org/dev/reference/shared_name.md)).
-1.  Otherwise sizes via `mori_layout_size_impl(x, NULL, 0)`
+1.  Otherwise sizes via `mori_layout_size_impl(x, NULL, 0, NULL, &plan)`
     (`ok = NULL`, `foreign = 0` — no vetoes; non-mori ALTREPs
     materialize through `DATAPTR_RO` at write) and writes via
-    `mori_layout_write(base, x, 0)`; 0 size → `x` returned as-is. Type
-    ladder: `VECSXP`/`LISTSXP` → MORL (pairlists coerced to VECSXP at
-    every level; data frames included), `STRSXP` → MORS, atomics
+    `mori_layout_write_plan(base, total, x, 0, &plan)` inside an
+    `R_UnwindProtect` staging arm (a longjmp closes and unlinks the
+    fresh region); 0 size → `x` returned as-is. Type ladder:
+    `VECSXP`/`LISTSXP` → MORL (pairlists coerced to VECSXP at every
+    level; data frames included), `STRSXP` → MORS, atomics
     (`REALSXP`/`INTSXP`/`LGLSXP`/`RAWSXP`/`CPLXSXP`) → MORH, everything
-    else (incl. `NILSXP`) → pass-through.
+    else (incl. `NILSXP`) → pass-through. The result crosses back
+    through the write ctx, never the unwind channel (an
+    `R_UnwindProtect` return value arrives shared), so it leaves NAMED 0
+    and a first in-place write COWs in place.
 
 The result returns via `mori_make_result`, which chains the host extptr
 into the ALTREP’s keeper chain (see Internal State and Lifetime).
@@ -170,9 +205,12 @@ mizu, and `tools/vendor.sh` strips the parts mori never calls (see the
 vendoring note above). What remains:
 
 - **Layout writer (internal)**:
-  `mori_layout_size_impl(x, ok, foreign, sp)` /
-  `mori_layout_write(base, x, foreign)` — the exported wrappers are
-  stripped; `mori_create` drives the impl directly. The S4 object bit
+  `mori_layout_size_impl(x, ok, foreign, sp, plan)` /
+  `mori_layout_write_plan(base, capacity, x, foreign, plan)` — the
+  exported wrappers (`mori_layout_size`/`_sums`/`_plan`,
+  `mori_layout_write`) are stripped; `mori_create` drives the size impl
+  and the plan write directly, the `mori_layout_plan` carrying the
+  pre-order attribute-size recording between them. The S4 object bit
   rides the layouts: header flags word at offset 32 (`MORI_FLAG_S4`) for
   MORH/MORS/MORL roots and nested lists, bit 30 of the directory entry’s
   `sexptype` (`MORI_ELEM_S4`) for vector/string leaves; applied with
@@ -181,11 +219,11 @@ vendoring note above). What remains:
   of admitted ALTREP atomics) are retained but dead in mori (`ok`/`sp`
   always NULL, `foreign` always 0) — they are excluded from coverage
   (`tools/coverage-exclusions.R`), not carved, being interleaved with
-  live code. `mori_layout_write` returns the actual bytes written:
+  live code. `mori_layout_write_plan` returns the actual bytes written:
   exactly the size pass when `foreign == 0`, at most that in the foreign
   staging mode (clean leaves’ unspent validity reserve); it zeroes
   reserved header bytes \[24-63\] on every write (embedders may recycle
-  regions).
+  regions) and raises when the write disagrees with its size pass.
 - **Wrap constructors**: `mori_vec_wrap` / `mori_str_wrap` /
   `mori_list_wrap` build views over memory, pinning `keeper` via the
   data1 extptr’s protected slot; each takes a `release` once-hook (see
@@ -438,8 +476,10 @@ form for sub-objects).
 - **Host**: `mori_shm_create_heap` mmaps (POSIX fd closed after mmap);
   `mori_make_result` splits ownership — ALTREP gets the mapping
   (`mori_shm_tag` extptr), the host unlink extptr is chained as its
-  `prot`. Both finalizers run at GC; `R_RegisterCFinalizerEx(..., TRUE)`
-  covers session exit.
+  `prot`. The producer extptr is preserved across the write window and
+  released by `mori_create` once the result’s keeper chain holds it; the
+  unwind cleanup finalizes and releases it on a longjmp. Both finalizers
+  run at GC; `R_RegisterCFinalizerEx(..., TRUE)` covers session exit.
 - **Consumer**: `mori_shm_open_heap` maps read-only (never unlinks).
   Prefix-opened lists: shm extptr → root view extptr (index -1) → data1;
   `Elt` sub-lists chain through parent views. Path-form: intermediates
@@ -468,8 +508,9 @@ vendored from mizu and the region layer (`src/shm.c`,
 generated, never edited here; the bullets describe the vendored content.
 
 - **src/mori.h** — types (`mori_shm` incl. creator `pid`, `mori_buf`,
-  `mori_owned`, `mori_vec`, `mori_list_view`, `mori_str_geom`), the
-  retained C-level declarations (`mori_layout_write`, wrap constructors,
+  `mori_owned`, `mori_vec`, `mori_list_view`, `mori_str_geom`, the
+  `mori_layout_plan` attrs-size recording), the retained C-level
+  declarations (`mori_layout_write_plan`, wrap constructors,
   `mori_resolve_id`, `mori_walk_path`, hook typedefs — the setters are
   stripped), constants (`MORI_MAGIC_*`, `MORI_HEADER_SIZE`,
   `MORI_TAG_*`, grammar bounds, `MORI_PREFIX_LITERAL`, `MORI_CACHE_MAX`,
