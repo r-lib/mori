@@ -249,10 +249,9 @@ mori_coverage_exclusions <- function(pkg = ".") {
     # reader sees it (so the tag default is pre-empted), the walk's own
     # bounds checks pre-empt the n32 guard, the string length bound fires
     # only past 2^50 strings — an infeasible region — and a malformed
-    # remote-leaf entry errors in mori_unwrap_remote's restated check
-    # before the descriptor's reader ever runs.
-    rel(region, "case 33:", 3L, 3L),
-    rel(region, "remote leaf: the span is the identifier", 1L, 3L),
+    # remote-leaf entry errors in mori_unwrap_remote's canonical reader.
+    rel(region, "case MORI_MORL_TAG_REMOTE:", 3L, 3L),
+    rel(region, "the span is the identifier", 1L, 3L),
     rel(region, "MORI_MORS_DATA_OFF\\(e->length\\) > body", 1L, 1L),
     rel(region, "MORI_HEADER_SIZE\\) / MORI_MORL_ENTRY_SIZE\\)$", 1L, 1L)
   )
@@ -292,7 +291,7 @@ mori_coverage_exclusions <- function(pkg = ".") {
     # write-cleanup failure arm, itself unreachable.
     rel(
       shm,
-      "pid == \\(unsigned int\\) getpid\\(\\)\\) mori_log_release\\(\\);",
+      "if \\(mori_shm_is_creator\\(shm\\)\\) mori_log_release\\(\\);",
       -4L,
       2L
     ),

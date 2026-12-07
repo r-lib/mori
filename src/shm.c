@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: b37f2b94899cdf9bf312b78b49271fb17d3a1d6b (commit b37f2b94899cdf9bf312b78b49271fb17d3a1d6b, 2026-12-05T12:15:41Z)
+   Ref: e7757f89e2f369ec2b4300c2bf35965fb061c0f0 (commit e7757f89e2f369ec2b4300c2bf35965fb061c0f0, 2026-12-07T22:13:35Z)
    Source: libmizu src/shm.c — the shared-memory region layer of mori. */
 
 /* The shared-memory region layer: create/map/unlink over POSIX shm or
@@ -21,6 +21,31 @@ static unsigned int mori_counter_seed(uint64_t x) {
   x ^= x >> 27; x *= 0x94d049bb133111ebULL;
   x ^= x >> 31;
   return (unsigned int) x;
+}
+
+static int mori_hex_valid(const char *s) {
+  if (*s == '\0') return 0;
+  for (; *s != '\0'; s++)
+    if (!((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'f'))) return 0;
+  return 1;
+}
+
+static int mori_region_suffix_valid(const char *s) {
+  const char *q = s;
+  while ((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'f')) q++;
+  return q != s && *q == '_' && mori_hex_valid(q + 1);
+}
+
+/* A wire-carried region name must be exactly the prefix plus
+   "<hex>_<hex>": it is length-bounded only before concatenation into
+   "/dev/shm%s" or handoff to the OS open, so a "/../" name would open
+   an arbitrary same-user file. */
+int mori_name_valid(const char *name) {
+  if (name == NULL) return 0;
+  const size_t prefix_len = sizeof(MORI_PREFIX_LITERAL) - 1;
+  for (size_t i = 0; i < prefix_len; i++)
+    if (name[i] != MORI_PREFIX_LITERAL[i]) return 0;
+  return mori_region_suffix_valid(name + prefix_len);
 }
 
 // Platform-specific SHM implementations --------------------------------------
@@ -69,7 +94,7 @@ static size_t mori_region_name(char *name, size_t size, unsigned int pid) {
   return (n > 0 && (size_t) n < size) ? (size_t) n : 0;
 }
 
-int mori_shm_create_stack(mori_shm *shm, size_t size) {
+mori_errcat mori_shm_create_stack(mori_shm *shm, size_t size) {
 
   shm->addr = NULL;
   shm->size = 0;
@@ -110,7 +135,7 @@ int mori_shm_open_stack(mori_shm *shm, const char *name) {
   shm->collapsed = 0;
   shm->handle = NULL;
   if (mori_shm_set_name(shm, name) != 0) return -1;
-  shm->pid = 0;                      /* consumer: never the creator */
+  shm->pid = MORI_SHM_PID_CONSUMER;   /* consumer: never the creator */
 
   HANDLE h = OpenFileMappingA(FILE_MAP_READ, FALSE, name);
   if (h == NULL) return -1;
@@ -171,6 +196,25 @@ char **mori_shm_reap(int *n) {
 #ifndef PATH_MAX
 #define PATH_MAX 1024
 #endif
+
+static inline int mori_shm_is_creator(const mori_shm *shm) {
+  return shm->pid != MORI_SHM_PID_CONSUMER &&
+         shm->pid == (unsigned int) getpid();
+}
+
+int mori_posix_temp_dir(char *buf, size_t size) {
+  const char *tmp = getenv("TMPDIR");
+  if (tmp != NULL && tmp[0] != '\0') {
+    int n = snprintf(buf, size, "%s", tmp);
+    return (n > 0 && (size_t) n < size) ? 0 : -1;
+  }
+#ifdef __APPLE__
+  size_t len = confstr(_CS_DARWIN_USER_TEMP_DIR, buf, size);
+  if (len > 0 && len <= size) return 0;
+#endif
+  int n = snprintf(buf, size, "%s", "/tmp");
+  return (n > 0 && (size_t) n < size) ? 0 : -1;
+}
 
 #define MORI_HINT_NOSPACE \
   "Shared memory is provisioned at the OS or container level; in containers, " \
@@ -246,17 +290,7 @@ MORI_STATIC_ASSERT(MORI_NAME_MAX <= PSHMNAMLEN + 1,
    leaves no empty dir behind. $TMPDIR first; -1 if unresolvable. */
 static int mori_log_dir(char *out, size_t size) {
   char base[PATH_MAX];
-  const char *tmp = getenv("TMPDIR");
-  if (tmp != NULL && tmp[0] != '\0') {
-    int bn = snprintf(base, sizeof(base), "%s", tmp);
-    if (bn <= 0 || (size_t) bn >= sizeof(base)) return -1;
-  } else {
-    size_t len = confstr(_CS_DARWIN_USER_TEMP_DIR, base, sizeof(base));
-    if (len == 0 || len > sizeof(base)) {
-      int bn = snprintf(base, sizeof(base), "%s", "/tmp");
-      if (bn <= 0 || (size_t) bn >= sizeof(base)) return -1;
-    }
-  }
+  if (mori_posix_temp_dir(base, sizeof(base)) != 0) return -1;
 
   size_t bl = strlen(base);
   while (bl > 1 && base[bl - 1] == '/') base[--bl] = '\0';   /* avoid "//mori" */
@@ -282,6 +316,12 @@ static _Atomic uint64_t mori_log_state = MORI_LOG_NO_FD;  /* pid << 32 | fd */
    costs more than the hygiene is worth (a create+destroy loop would
    otherwise pay it every cycle). */
 #define MORI_LOG_TRUNC_MIN 256
+
+#ifdef MORI_TEST_HOOKS
+long mori_log_trunc_min(void) {
+  return MORI_LOG_TRUNC_MIN;
+}
+#endif
 
 /* Created-minus-torn-down region count, driving the zero-crossing
    truncate, and the records written since the last truncate. Neither is
@@ -410,7 +450,6 @@ static int mori_shm_os_unlink(const char *name) {
 
 #include <signal.h>
 #include <dirent.h>
-#include <ctype.h>
 
 static int mori_pid_alive(pid_t pid) {
   if (pid <= 0) return 1;             /* never treat as reapable */
@@ -486,21 +525,12 @@ char **mori_shm_reap(int *n) {
   while ((ent = readdir(dir)) != NULL) {
     const char *fname = ent->d_name;
     if (strncmp(fname, prefix, prefix_len) != 0) continue;
+    if (strlen(fname) + 1 >= MORI_NAME_MAX) continue;
 
     const char *pid_str = fname + prefix_len;
-    char *end;
-    long pid = strtol(pid_str, &end, 16);
-    if (end == pid_str || *end != '_') continue;    /* not <pid>_<counter> */
-    /* the region grammar is exactly "mori_<pid>_<ctr>" — the liveness
-       lock files sharing this directory ("mori_<pid>_<ctr>.live.host",
-       "...wk.0", "...owner", ...) are not regions and must never be
-       unlinked here */
-    char *end2;
-    if (isxdigit((unsigned char) end[1]))
-      (void) strtoul(end + 1, &end2, 16);
-    else
-      end2 = (char *) end + 1;
-    if (end2 == end + 1 || *end2 != '\0') continue;  /* a lock file */
+    if (!mori_region_suffix_valid(pid_str))
+      continue;                 /* also excludes every suffixed lock file */
+    long pid = strtol(pid_str, NULL, 16);
     if (mori_pid_alive((pid_t) pid)) continue;
 
     char shm_name[MORI_NAME_MAX];                    /* shm name = "/" + entry */
@@ -519,11 +549,11 @@ char **mori_shm_reap(int *n) {
   while ((ent = readdir(dir)) != NULL) {
     const char *fname = ent->d_name;
     if (strncmp(fname, prefix, prefix_len) != 0) continue;
+    if (strlen(fname) + 3 >= MORI_NAME_MAX) continue;
 
     const char *pid_str = fname + prefix_len;
-    char *end;
-    long pid = strtol(pid_str, &end, 16);
-    if (end == pid_str || *end != '\0') continue;   /* log is "mori_<pid>" */
+    if (!mori_hex_valid(pid_str)) continue;
+    long pid = strtol(pid_str, NULL, 16);
     if (mori_pid_alive((pid_t) pid)) continue;
 
     char path[PATH_MAX];
@@ -620,7 +650,7 @@ void *mori_mmap_aligned(int fd, size_t size, int prot, int flags) {
    by an orphan from a crashed process that reused this PID — surfaced as
    an error rather than worked around: prune_shared() reclaims such
    orphans. */
-int mori_shm_create_stack(mori_shm *shm, size_t size) {
+mori_errcat mori_shm_create_stack(mori_shm *shm, size_t size) {
 
   shm->addr = NULL;
   shm->size = 0;
@@ -752,7 +782,7 @@ int mori_shm_map_named(mori_shm *shm, const char *name, int oflag, int prot,
   shm->size = 0;
   shm->collapsed = 0;
   if (mori_shm_set_name(shm, name) != 0) return -1;
-  shm->pid = 0;                      /* consumer: never the creator */
+  shm->pid = MORI_SHM_PID_CONSUMER;   /* consumer: never the creator */
 
   int fd = mori_shm_os_open(name, oflag, 0);
   if (fd < 0) return -1;
@@ -799,7 +829,7 @@ void mori_shm_close_stack(mori_shm *shm, int unlink) {
 #ifdef __APPLE__
     /* Creator-only: opened regions carry pid 0 and were never logged
        here. */
-    if (shm->pid == (unsigned int) getpid()) mori_log_release();
+    if (mori_shm_is_creator(shm)) mori_log_release();
 #endif
   }
   shm->addr = NULL;
@@ -836,11 +866,11 @@ MORI_COLD void mori_err_describe(mori_errcat category, const char **summary,
 
 // Platform-independent heap-allocating variants ------------------------------
 
-int mori_shm_create_heap(mori_shm **out, size_t size) {
+mori_errcat mori_shm_create_heap(mori_shm **out, size_t size) {
   *out = NULL;
   mori_shm *shm = malloc(sizeof(mori_shm));
   if (shm == NULL) return MORI_ERRCAT_NOMEMORY;
-  int rc = mori_shm_create_stack(shm, size);
+  mori_errcat rc = mori_shm_create_stack(shm, size);
   if (rc != MORI_ERRCAT_NONE) {
     free(shm);
     return rc;
@@ -867,7 +897,7 @@ void mori_shm_host_release(mori_shm *shm) {
 #ifdef _WIN32
   if (shm->handle != NULL) CloseHandle(shm->handle);
 #else
-  if (shm->name[0] != '\0' && shm->pid == (unsigned int) getpid()) {
+  if (shm->name[0] != '\0' && mori_shm_is_creator(shm)) {
     mori_shm_os_unlink(shm->name);
 #ifdef __APPLE__
     mori_log_release();

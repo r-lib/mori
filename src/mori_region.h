@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: b37f2b94899cdf9bf312b78b49271fb17d3a1d6b (commit b37f2b94899cdf9bf312b78b49271fb17d3a1d6b, 2026-12-05T12:15:41Z)
+   Ref: e7757f89e2f369ec2b4300c2bf35965fb061c0f0 (commit e7757f89e2f369ec2b4300c2bf35965fb061c0f0, 2026-12-07T22:13:35Z)
 
    The shared-memory region layer of mori, vendored from libmizu: region
    create/map/unlink over POSIX shm / Win32 file mappings, plus the region
@@ -110,6 +110,52 @@ typedef enum mori_errcat_e {
 
 
 
+/** Wire type tags, fixed by the wire format (RAWVEC aux, MIZU* layout headers).
+   Bindings map their own element types onto these. The numbers are
+   libmizu-owned and frozen from the first release: they descend from R's
+   SEXPTYPE space by history, not by dependency, and a future SEXPTYPE joins the
+   wire only by an explicit allocation here, as INT64 = 32 already did. */
+typedef enum mori_type_e {
+  MORI_TYPE_LGL = 10,         /**< int32 logical; INT_MIN is the missing sentinel */
+  MORI_TYPE_INT = 13,         /**< int32; INT_MIN is the missing sentinel */
+  MORI_TYPE_REAL = 14,        /**< float64; a specific NaN payload is the sentinel */
+  MORI_TYPE_CPLX = 15,        /**< interleaved float64 re/im */
+  MORI_TYPE_STR = 16,         /**< string vector (MORS layout) */
+  MORI_TYPE_VEC = 19,         /**< list tree (MORL layout) */
+  MORI_TYPE_RAW = 24,         /**< bytes */
+  MORI_TYPE_INT64 = 32        /**< int64; INT64_MIN is the missing sentinel */
+} mori_type;
+
+MORI_STATIC_ASSERT(MORI_TYPE_STR == 16 && MORI_TYPE_VEC == 19 &&
+                   MORI_TYPE_RAW == 24 && MORI_TYPE_INT64 == 32,
+                   "wire type tags keep their allocated values");
+
+/** The missing-value sentinels of the atomic wire types (the R ABI fixes
+   the bit patterns; a binding of any language writes them without R
+   headers). Little-endian throughout, as the whole wire format is. */
+#define MORI_NA_INT32      INT32_MIN             /**< NA_integer_ / NA logical */
+#define MORI_NA_INT64      INT64_MIN             /**< NA_integer64_ sentinel */
+#define MORI_NA_REAL_R_BITS 0x7FF00000000007A2ULL /**< R's verbatim NA_real_ */
+#define MORI_NA_REAL_BITS  0x7FF80000000007A2ULL /**< the quiet-bit-set twin */
+
+MORI_STATIC_ASSERT(MORI_NA_INT32 == INT32_MIN && MORI_NA_INT64 == INT64_MIN &&
+                   MORI_NA_REAL_R_BITS == 0x7FF00000000007A2ULL &&
+                   MORI_NA_REAL_BITS == 0x7FF80000000007A2ULL,
+                   "missing-value sentinels keep their wire bit patterns");
+MORI_STATIC_ASSERT(MORI_NA_REAL_BITS ==
+                     (MORI_NA_REAL_R_BITS ^ (UINT64_C(1) << 51)),
+                   "the NA_real_ twins differ only in the quiet bit");
+MORI_STATIC_ASSERT(
+  ((MORI_NA_REAL_R_BITS >> 52) & 0x7FF) == 0x7FF &&
+    (uint32_t) MORI_NA_REAL_R_BITS == 0x7A2u &&
+  ((MORI_NA_REAL_BITS >> 52) & 0x7FF) == 0x7FF &&
+    (uint32_t) MORI_NA_REAL_BITS == 0x7A2u &&
+  ((UINT64_C(0x7FF8000000000001) >> 52) & 0x7FF) == 0x7FF &&
+    (uint32_t) UINT64_C(0x7FF8000000000001) != 0x7A2u,
+  "the independent NA predicate accepts both twins and rejects another NaN");
+
+
+
 // Wire format: MORH / MORS / MORL region layouts ---------------------------------
 
 /** Region magics (first 4 bytes): atomic vector, string vector, list tree.
@@ -124,6 +170,7 @@ typedef enum mori_errcat_e {
    are the opposite: ignored). */
 #define MORI_HDR_FLAGS_OFF ((size_t) 32)
 #define MORI_HDR_FLAG_S4   1u
+#define MORI_HDR_FLAGS_ALL MORI_HDR_FLAG_S4
 
 /** Header bytes [40-47] and [48-55] are the optional validity-bitmap section of
    every MORH and MORL header (nested MORL included; MORS carries its bitmap in
@@ -143,6 +190,8 @@ typedef enum mori_errcat_e {
    validity-as-data rules are normative). */
 #define MORI_HDR_VALID_OFF   ((size_t) 40)
 #define MORI_HDR_VALID_COUNT ((size_t) 48)
+#define MORI_VALID_ABSENT    0
+#define MORI_VALID_NA_FREE   (-1)
 
 /** MORH (atomic vector): [4-7] i32 wire type, [8-15] i64 element count, [16-23]
    i64 attrs blob size; bare element bytes at 64, the attrs blob trailing. MORS
@@ -167,7 +216,22 @@ typedef enum mori_errcat_e {
    bytes); length and attrs_size describe the referenced column as resolved, the
    S4 bit is never set, and the validity pair is a {0,0} / {0,-1} claim alone
    (DESIGN.md's remote-leaf rules are normative). */
-#define MORI_MORL_S4 0x40000000
+#define MORI_MORL_S4        0x40000000
+#define MORI_MORL_TAG_REMOTE 33
+#define MORI_REF_ID_MAX      255
+
+MORI_STATIC_ASSERT(MORI_MORL_TAG_REMOTE == 33 &&
+                   MORI_MORL_TAG_REMOTE != MORI_TYPE_LGL &&
+                   MORI_MORL_TAG_REMOTE != MORI_TYPE_INT &&
+                   MORI_MORL_TAG_REMOTE != MORI_TYPE_REAL &&
+                   MORI_MORL_TAG_REMOTE != MORI_TYPE_CPLX &&
+                   MORI_MORL_TAG_REMOTE != MORI_TYPE_STR &&
+                   MORI_MORL_TAG_REMOTE != MORI_TYPE_VEC &&
+                   MORI_MORL_TAG_REMOTE != MORI_TYPE_RAW &&
+                   MORI_MORL_TAG_REMOTE != MORI_TYPE_INT64,
+                   "the remote-leaf tag collides with no mori_type");
+MORI_STATIC_ASSERT(MORI_REF_ID_MAX == 255 && MORI_REF_ID_MAX <= UINT8_MAX,
+                   "a reference identifier length fits its u8 wire field");
 
 #define MORI_MAGIC_VEC   0x4D4F5248u  /**< "MORH" */
 #define MORI_MAGIC_STR   0x4D4F5253u  /**< "MORS" */
@@ -176,7 +240,9 @@ typedef enum mori_errcat_e {
 
 MORI_STATIC_ASSERT(MORI_ZC_REFCOUNT_OFF == 24 && MORI_ZC_FLAGS_OFF == 28 &&
                    MORI_HDR_FLAGS_OFF == 32 && MORI_HDR_VALID_OFF == 40 &&
-                   MORI_HDR_VALID_COUNT == 48,
+                   MORI_HDR_VALID_COUNT == 48 &&
+                   MORI_HDR_FLAGS_ALL == 1u && MORI_VALID_ABSENT == 0 &&
+                   MORI_VALID_NA_FREE == -1,
                    "the common layout header word map is fixed");
 MORI_STATIC_ASSERT(MORI_ZC_REFCOUNT_OFF + 4 == MORI_ZC_FLAGS_OFF &&
                    MORI_ZC_FLAGS_OFF + 4 == MORI_HDR_FLAGS_OFF &&
@@ -191,37 +257,14 @@ MORI_STATIC_ASSERT(MORI_NAME_MAX <= UINT8_MAX,
                    "the region name length fits its wire-sized byte field");
 
 
-/** Wire type tags, fixed by the wire format (RAWVEC aux, MIZU* layout headers).
-   Bindings map their own element types onto these. The numbers are
-   libmizu-owned and frozen from the first release: they descend from R's
-   SEXPTYPE space by history, not by dependency, and a future SEXPTYPE joins the
-   wire only by an explicit allocation here, as INT64 = 32 already did. */
-typedef enum mori_type_e {
-  MORI_TYPE_LGL = 10,         /**< int32 logical; INT_MIN is the missing sentinel */
-  MORI_TYPE_INT = 13,         /**< int32; INT_MIN is the missing sentinel */
-  MORI_TYPE_REAL = 14,        /**< float64; a specific NaN payload is the sentinel */
-  MORI_TYPE_CPLX = 15,        /**< interleaved float64 re/im */
-  MORI_TYPE_STR = 16,         /**< string vector (MORS layout) */
-  MORI_TYPE_VEC = 19,         /**< list tree (MORL layout) */
-  MORI_TYPE_RAW = 24,         /**< bytes */
-  MORI_TYPE_INT64 = 32        /**< int64; INT64_MIN is the missing sentinel */
-} mori_type;
-
-MORI_STATIC_ASSERT(MORI_TYPE_STR == 16 && MORI_TYPE_VEC == 19 &&
-                   MORI_TYPE_RAW == 24 && MORI_TYPE_INT64 == 32,
-                   "wire type tags keep their allocated values");
-
-/** The missing-value sentinels of the atomic wire types (the R ABI fixes
-   the bit patterns; a binding of any language writes them without R
-   headers). Little-endian throughout, as the whole wire format is. */
-#define MORI_NA_INT32     INT32_MIN              /**< NA_integer_ / NA logical */
-#define MORI_NA_INT64     INT64_MIN              /**< NA_integer64_ sentinel */
-#define MORI_NA_REAL_BITS 0x7FF80000000007A2ULL  /**< NA_real_ (a NaN payload) */
-
-MORI_STATIC_ASSERT(MORI_NA_INT32 == INT32_MIN && MORI_NA_INT64 == INT64_MIN &&
-                   MORI_NA_REAL_BITS == 0x7FF80000000007A2ULL,
-                   "missing-value sentinels keep their wire bit patterns");
-
+/** Some static inlines below go unused in some TUs; the amalgamation
+   folds this header into the single mizu.c TU, where they would trip
+   -Wunused-function (header inlines are exempt only in a real header). */
+#if defined(__GNUC__) || defined(__clang__)
+#  define MORI_EXT_INLINE static inline __attribute__((unused))
+#else
+#  define MORI_EXT_INLINE static inline
+#endif
 
 
 // Binding-tier constants ---------------------------------------------------------
@@ -256,8 +299,11 @@ MORI_STATIC_ASSERT(MORI_ZC_FLOOR < MORI_ZC_FLOOR_RAW,
 MORI_STATIC_ASSERT(MORI_OPEN_CACHE_MAX == 16,
                    "binding view caches share the core cache bound");
 
+/** Minimum pool entry / result-slot size. */
+#define MORI_POOL_SLOT_MIN 128u
+
 /** The self-describing stream dispatch byte: payload byte 0 of an INLINE
-   frame, where an R native stream carries 'B'/'X'. The core is
+   frame, where an R native stream carries 'B'/'X'/'A'. The core is
    codec-agnostic; DESIGN.md's codec registry allocates the magic bytes
    ('R' = mizu, 'P' = pymizu). 'R' here and MORI_DROP_R share the letter:
    both denote an R-binding payload, in disjoint contexts. */
@@ -265,11 +311,23 @@ MORI_STATIC_ASSERT(MORI_OPEN_CACHE_MAX == 16,
 #define MORI_PYMIZU_CODEC_MAGIC 0x50u   /**< 'P' */
 #define MORI_INTEROP_MAGIC 0x49u   /**< 'I': the interchange stream (DESIGN.md's
    Interchange codec section) */
+#define MORI_RSER_MAGIC_B 0x42u  /**< R native binary serialization: 'B' */
+#define MORI_RSER_MAGIC_X 0x58u  /**< R XDR serialization: 'X' */
+#define MORI_RSER_MAGIC_A 0x41u  /**< R ASCII serialization: 'A' */
 
 MORI_STATIC_ASSERT(MORI_CODEC_MAGIC == 0x52u &&
                    MORI_PYMIZU_CODEC_MAGIC == 0x50u &&
-                   MORI_INTEROP_MAGIC == 0x49u,
+                   MORI_INTEROP_MAGIC == 0x49u &&
+                   MORI_RSER_MAGIC_B == 0x42u && MORI_RSER_MAGIC_X == 0x58u &&
+                   MORI_RSER_MAGIC_A == 0x41u,
                    "the first-byte codec registry keeps its allocated magics");
+
+/** Whether a payload's first byte identifies R's native serialization rather
+   than one of the registered mizu interchange or compact-codec streams. */
+MORI_EXT_INLINE int mori_stream_is_r_private(uint8_t b) {
+  return b == MORI_RSER_MAGIC_B || b == MORI_RSER_MAGIC_X ||
+         b == MORI_RSER_MAGIC_A;
+}
 
 // Language and capability registries ----------------------------------------------
 
@@ -327,22 +385,16 @@ MORI_STATIC_ASSERT(MORI_LANG_NONE == 0 && MORI_LANG_BYTES == 1 &&
    it). The pool word's exact-match join compares the whole word. */
 #define MORI_IDENT(lang, caps) \
   ((uint64_t) (uint8_t) (lang) | ((uint64_t) (uint32_t) (caps) << 32))
+#define MORI_IDENT_LANG(w) ((uint8_t) (w))
+#define MORI_IDENT_CAPS(w) ((uint32_t) ((uint64_t) (w) >> 32))
 
 MORI_STATIC_ASSERT(MORI_CAP_MORS == 1u && MORI_CAP_ATTRS == 2u &&
                    MORI_CAP_MORL == 4u,
                    "the original capability bits keep their wire values");
-MORI_STATIC_ASSERT(MORI_IDENT(2, 5) == (UINT64_C(2) | (UINT64_C(5) << 32)),
+MORI_STATIC_ASSERT(MORI_IDENT(2, 5) == (UINT64_C(2) | (UINT64_C(5) << 32)) &&
+                   MORI_IDENT_LANG(MORI_IDENT(2, 5)) == 2 &&
+                   MORI_IDENT_CAPS(MORI_IDENT(2, 5)) == 5,
                    "the identity word packs language low and capabilities high");
-
-
-/** Some static inlines below go unused in some TUs; the amalgamation
-   folds this header into the single mizu.c TU, where they would trip
-   -Wunused-function (header inlines are exempt only in a real header). */
-#if defined(__GNUC__) || defined(__clang__)
-#  define MORI_EXT_INLINE static inline __attribute__((unused))
-#else
-#  define MORI_EXT_INLINE static inline
-#endif
 
 
 // The region handle struct ---------------------------------------------------------
@@ -375,7 +427,6 @@ struct mori_shm_s {
    thread-local error slot records). */
 MORI_API void mori_err_describe(mori_errcat, const char **summary,
                               const char **hint);
-
 
 
 
@@ -517,8 +568,37 @@ MORI_EXT_INLINE size_t mori_type_elt_size(int type) {
 MORI_EXT_INLINE int mori_ext_flags_known(const void *base) {
   uint32_t flags;
   memcpy(&flags, (const unsigned char *) base + MORI_HDR_FLAGS_OFF, 4);
-  return (flags & ~MORI_HDR_FLAG_S4) == 0;
+  return (flags & ~MORI_HDR_FLAGS_ALL) == 0;
 }
+
+/** The three validity-pair states: a bitmap section, a lazy sentinel scan,
+   or a known-NA-free claim. */
+typedef enum mori_validity_e {
+  MORI_VALIDITY_BITMAP = 0,
+  MORI_VALIDITY_LAZY = 1,
+  MORI_VALIDITY_NA_FREE = 2
+} mori_validity;
+
+MORI_STATIC_ASSERT(MORI_VALIDITY_BITMAP == 0 && MORI_VALIDITY_LAZY == 1 &&
+                   MORI_VALIDITY_NA_FREE == 2,
+                   "validity classifier states keep their source values");
+
+/** Classify an MORH header or MORL leaf-table validity pair. Dual form (see
+   the banner): a nonzero first word names a bitmap section, {0, 0} takes the
+   lazy sentinel scan, and {0, -1} is known-NA-free. */
+MORI_EXT_INLINE mori_validity mori_ext_valid_kind_impl(
+    const int64_t valid[2]) {
+  if (valid[0] != MORI_VALID_ABSENT) return MORI_VALIDITY_BITMAP;
+  return valid[1] == MORI_VALID_NA_FREE ? MORI_VALIDITY_NA_FREE
+                                         : MORI_VALIDITY_LAZY;
+}
+#ifdef MORI_EXT_NO_INLINES
+MORI_API mori_validity mori_valid_kind(const int64_t valid[2]);
+#else
+MORI_EXT_INLINE mori_validity mori_valid_kind(const int64_t valid[2]) {
+  return mori_ext_valid_kind_impl(valid);
+}
+#endif
 
 
 /** The three-state validity pair of an MORH header or one MORL leaf-table
@@ -526,11 +606,28 @@ MORI_EXT_INLINE int mori_ext_flags_known(const void *base) {
    offset whose ceil(n / 8)-byte bitmap fits the region, 0 <= count <= n. */
 MORI_EXT_INLINE int mori_ext_valid_ok(int64_t off, int64_t count,
                                      uint64_t n, size_t size) {
-  if (off == 0) return count == 0 || count == -1;
+  if (off == MORI_VALID_ABSENT)
+    return count == MORI_VALID_ABSENT || count == MORI_VALID_NA_FREE;
   if (count < 0 || (uint64_t) count > n || (off & 63) != 0) return 0;
   const uint64_t bytes = (n + 7) / 8;
   return (uint64_t) off <= (uint64_t) size &&
          bytes <= (uint64_t) size - (uint64_t) off;
+}
+
+/** The atomic subset of listed tags, shared by directory validation and
+   NA-free remote claims so their type domains cannot drift apart. */
+MORI_EXT_INLINE int mori_ext_atomic_tag_ok(int32_t tag) {
+  switch (tag) {
+  case MORI_TYPE_LGL:
+  case MORI_TYPE_INT:
+  case MORI_TYPE_REAL:
+  case MORI_TYPE_CPLX:
+  case MORI_TYPE_RAW:
+  case MORI_TYPE_INT64:
+    return 1;
+  default:
+    return 0;
+  }
 }
 
 
@@ -538,20 +635,15 @@ MORI_EXT_INLINE int mori_ext_valid_ok(int64_t off, int64_t count,
    listed tag: 0 (a serialized leaf), the atomic tags, STR, VEC, INT64,
    and the remote leaf (33). Anything else unlisted rejects. */
 MORI_EXT_INLINE int mori_ext_morl_tag_ok(int32_t sexptype) {
-  switch (sexptype & ~(int32_t) MORI_MORL_S4) {
+  const int32_t tag = sexptype & ~(int32_t) MORI_MORL_S4;
+  switch (tag) {
   case 0:
-  case MORI_TYPE_LGL:
-  case MORI_TYPE_INT:
-  case MORI_TYPE_REAL:
-  case MORI_TYPE_CPLX:
   case MORI_TYPE_STR:
   case MORI_TYPE_VEC:
-  case MORI_TYPE_RAW:
-  case MORI_TYPE_INT64:
-  case 33:                        /* remote leaf */
+  case MORI_MORL_TAG_REMOTE:
     return 1;
   default:
-    return 0;
+    return mori_ext_atomic_tag_ok(tag);
   }
 }
 
@@ -592,13 +684,18 @@ MORI_EXT_INLINE int mori_ext_na_at(int type, const void *src, uint64_t i) {
 }
 
 
+MORI_EXT_INLINE void mori_ext_morh_validity_set_impl(void *base, int64_t off,
+                                                    int64_t count) {
+  memcpy((unsigned char *) base + MORI_HDR_VALID_OFF, &off, 8);
+  memcpy((unsigned char *) base + MORI_HDR_VALID_COUNT, &count, 8);
+}
+
 /** Stamp the validity pair of an MORH or MORL header (the one write site):
    {0, 0} absent, {0, -1} known-NA-free, or the section offset and null
    count. */
 MORI_EXT_INLINE void mori_morh_validity_set(void *base, int64_t off,
                                           int64_t count) {
-  memcpy((unsigned char *) base + MORI_HDR_VALID_OFF, &off, 8);
-  memcpy((unsigned char *) base + MORI_HDR_VALID_COUNT, &count, 8);
+  mori_ext_morh_validity_set_impl(base, off, count);
 }
 
 /** One MORL directory entry's checks, shared by mori_morl_check's pass and
@@ -622,9 +719,9 @@ MORI_EXT_INLINE int mori_ext_morl_ent(const void *base, size_t size,
     return -1;
   if (!mori_ext_morl_tag_ok(e->sexptype)) return -1;
   const int32_t tag = e->sexptype & ~(int32_t) MORI_MORL_S4;
-  if (tag == 33) {              /* remote leaf: the span is the identifier */
+  if (tag == MORI_MORL_TAG_REMOTE) {  /* the span is the identifier */
     if ((e->sexptype & (int32_t) MORI_MORL_S4) != 0 || e->length < 0 ||
-        e->data_size < 1 || e->data_size > 255)
+        e->data_size < 1 || e->data_size > MORI_REF_ID_MAX)
       return -1;
     return 0;
   }
@@ -662,9 +759,9 @@ MORI_EXT_INLINE int mori_ext_morl_elem_impl(const void *base, size_t size,
   if (mori_ext_morl_ent(base, size, i, elem) != 0) return -1;
   memcpy(&voff, (const unsigned char *) base + MORI_HDR_VALID_OFF, 8);
   memcpy(&vcount, (const unsigned char *) base + MORI_HDR_VALID_COUNT, 8);
-  if (voff == 0) {
-    if (vcount != 0 && vcount != -1) return -1;
-    elem->valid[0] = 0;
+  if (voff == MORI_VALID_ABSENT) {
+    if (vcount != MORI_VALID_ABSENT && vcount != MORI_VALID_NA_FREE) return -1;
+    elem->valid[0] = MORI_VALID_ABSENT;
     elem->valid[1] = vcount;
     return 0;
   }
@@ -683,7 +780,8 @@ MORI_EXT_INLINE int mori_ext_morl_elem_impl(const void *base, size_t size,
      string block, the nested header, and the blob each speak for
      themselves, and the writers stamp those rows {0,0} */
   const int32_t ltag = elem->sexptype & ~(int32_t) MORI_MORL_S4;
-  if ((ltag == 33 || mori_type_elt_size(ltag) == 0) && loff != 0)
+  if ((ltag == MORI_MORL_TAG_REMOTE || !mori_ext_atomic_tag_ok(ltag)) &&
+      loff != MORI_VALID_ABSENT)
     return -1;
   if (!mori_ext_valid_ok(loff, lcount, (uint64_t) elem->length, size))
     return -1;
@@ -734,11 +832,11 @@ MORI_EXT_INLINE int mori_morl_elem(const void *base, size_t size, int64_t i,
 
 /* Stack forms (the public API is the heap form). create returns an
    mori_errcat (MORI_ERRCAT_NONE on success); open returns 0/-1. */
-int mori_shm_create_stack(mori_shm *shm, size_t size);
+mori_errcat mori_shm_create_stack(mori_shm *shm, size_t size);
 int mori_shm_open_stack(mori_shm *shm, const char *name);
 /* Heap forms without the error-slot record (the public verbs add it):
    create_heap returns a mori_errcat; open_heap returns NULL on failure. */
-int mori_shm_create_heap(mori_shm **out, size_t size);
+mori_errcat mori_shm_create_heap(mori_shm **out, size_t size);
 mori_shm *mori_shm_open_heap(const char *name);
 /* The OS-level shm open (shm.c, POSIX only), shared by every open path:
    Linux goes through /dev/shm directly to avoid the -lrt link dependency
@@ -783,13 +881,25 @@ static inline MORI_MAYBE_UNUSED int mori_shm_set_name(mori_shm *shm,
   return 0;
 }
 
+/* The POSIX per-user temporary directory (shm.c): $TMPDIR first, then the
+   platform default. Resolution is read-through; callers keep their own
+   caching and trailing-slash policy. */
+#ifndef _WIN32
+int mori_posix_temp_dir(char *buf, size_t size);
+#endif
+
 /* macOS registry-log exit/unload hook (shm.c; defined under __APPLE__
    only): removes this process's log and prunes the registry dir once
    every created region is torn down. Registered as a library
    destructor; declared here for the unit tier. */
 void mori_log_teardown(void);
+#ifdef MORI_TEST_HOOKS
+long mori_log_trunc_min(void);
+#endif
 
 
+
+#define MORI_SHM_PID_CONSUMER 0u
 
 /* Host-side teardown of a created region: releases the SHM name (POSIX:
    unlink) / creator handle (Windows) without touching the mapping. */
