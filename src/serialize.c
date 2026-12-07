@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: 2794eec95e3f35a7a16e18f6d50a0e582e0898e3 (commit 2794eec95e3f35a7a16e18f6d50a0e582e0898e3, 2026-12-05T13:04:05Z)
+   Ref: 90b1be8e309dfd544c37da9cba1dafe05f259c0c (commit 90b1be8e309dfd544c37da9cba1dafe05f259c0c, 2026-12-07T22:31:24Z)
    Source: mizu src/serialize.c — the exact-size serialize streams. */
 
 #include "mori.h"
@@ -32,7 +32,7 @@ static void mori_write_fixed(R_outpstream_t stream, void *src, int len) {
   mori_buf *buf = (mori_buf *) stream->data;
   size_t n = len < 0 ? SIZE_MAX : (size_t) len;
 #ifdef MORI_TEST_HOOKS
-  if (mizu_test_view_mode() == MORI_TEST_VIEW_SHORT_SERIALIZE && n > 0) n--;
+  if (mori_test_view_mode() == MORI_TEST_VIEW_SHORT_SERIALIZE && n > 0) n--;
 #endif
   if (buf->cur > buf->len || n > buf->len - buf->cur)
     Rf_error("mori: serialized stream exceeds destination capacity");

@@ -7,6 +7,7 @@
 # `mizu_shm_*` identifier survives to trip the namespace gate instead of
 # being silently renamed).
 mizu_view_mizl_remote_walk	mori_morl_remote_walk
+mizu_view_mizl_header_read	mori_morl_header_read
 mizu_view_check	mori_view_check
 mizu_view_list_s	mori_list_view_s	b
 mizu_view_list	mori_list_view	b
@@ -22,6 +23,10 @@ mizu_shm_reap	mori_shm_reap
 mizu_shm_s	mori_shm_s
 mizu_shm	mori_shm	b
 mizu_ext_na_real_bits	mori_ext_na_real_bits
+mizu_ext_flags_known	mori_ext_flags_known
+mizu_ext_atomic_tag_ok	mori_ext_atomic_tag_ok
+mizu_valid_kind	mori_valid_kind
+mizu_test_view_	mori_test_view_
 mizu_mizh_validity_set	mori_morh_validity_set
 mizu_mizs_geometry	mori_mors_geometry
 mizu_ext_mizl_ent	mori_ext_morl_ent
@@ -42,6 +47,8 @@ MIZU_TEST_HOOKS	MORI_TEST_HOOKS
 MIZU_TEST_VIEW_	MORI_TEST_VIEW_
 MIZU_NA_INT32	MORI_NA_INT32
 MIZU_NA_INT64	MORI_NA_INT64
+MIZU_VALIDITY_	MORI_VALIDITY_
+MIZU_VALID_	MORI_VALID_
 MIZU_WALK_FAIL	MORI_WALK_FAIL
 MIZU_NAME_MAX	MORI_NAME_MAX
 MIZU_ASSERT	MORI_ASSERT
@@ -57,6 +64,7 @@ MIZL	MORL
 mizh_	morh_
 mizs_	mors_
 "vendor/libmizu/internal.h"	"mori_region.h"
+"vendor/libmizu/mizu_ext.h"	"mori_region.h"
 "mizu_integer"	"mori_integer"
 "mizu_logical"	"mori_logical"
 "mizu_complex"	"mori_complex"

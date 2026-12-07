@@ -63,8 +63,8 @@
 
 set -euo pipefail
 
-MIZU_PIN="2794eec95e3f35a7a16e18f6d50a0e582e0898e3"    # mizu: mori-vendor strip markers + NAMED-clean write result
-LIBMIZU_PIN="b37f2b94899cdf9bf312b78b49271fb17d3a1d6b" # libmizu: mori-vendor anchor comments (post-#21)
+MIZU_PIN="90b1be8e309dfd544c37da9cba1dafe05f259c0c"    # mizu: Harden view region validation (#58)
+LIBMIZU_PIN="e7757f89e2f369ec2b4300c2bf35965fb061c0f0" # libmizu: matching mizu core pin
 MIZU_REPO="${MIZU_REPO:-https://github.com/shikokuchuo/mizu}"
 LIBMIZU_REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 SCRIPTDIR="$(cd "$(dirname "$0")" && pwd)"
@@ -438,18 +438,18 @@ EOF
     carve "$libmizu_root/include/mizu.h" '^// Status and errors' '^// Opaque handles' |
       filter_decls "mizu_last_error_category mizu_last_error_message"
     echo
-    carve "$libmizu_root/include/mizu.h" '^// Wire format: MIZH' '^// Wire format: pool region'
-    echo
-    # The wire type tags and NA sentinels the layout helpers switch on. The
-    # mizu_type_elt_size declaration is dropped: the vendored static build
-    # carves the api.c definition as an inline below instead.
+    # The wire type tags and NA sentinels precede the layout constants whose
+    # static assertions reference them. The mizu_type_elt_size declaration is
+    # dropped: the vendored static build carves api.c's inline below instead.
     carve "$libmizu_root/include/mizu.h" '^/\*\* Wire type tags' '^/\*\* Zero-copy view protocol' |
       filter_decls "mizu_type_elt_size"
     echo
-    carve "$libmizu_root/include/mizu_ext.h" '^// Binding-tier constants' '^// Handle views'
+    carve "$libmizu_root/include/mizu.h" '^// Wire format: MIZH' '^// Wire format: pool region'
     echo
-    # MORI_EXT_INLINE: the carved layout helpers are static inline.
+    # MORI_EXT_INLINE must precede the binding-tier constants' inline users.
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* Some static inlines below' '^/\*\* The dual-form inlines touch atomics'
+    echo
+    carve "$libmizu_root/include/mizu_ext.h" '^// Binding-tier constants' '^// Handle views'
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^// The region handle struct' '^// Parker'
     echo
@@ -484,6 +484,8 @@ EOF
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* A directory entry.s sexptype' '^/\*\* One per-element NA test'
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* One per-element NA test' '^/\*\* Write the wire type.s missing sentinel'
+    echo
+    carve_key "$libmizu_root/include/mizu_ext.h" mizh-validity-set-impl
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* Stamp the validity pair' '^/\*\* Validate the MIZS header'
     echo

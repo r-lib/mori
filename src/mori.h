@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: 2794eec95e3f35a7a16e18f6d50a0e582e0898e3 (commit 2794eec95e3f35a7a16e18f6d50a0e582e0898e3, 2026-12-05T13:04:05Z)
+   Ref: 90b1be8e309dfd544c37da9cba1dafe05f259c0c (commit 90b1be8e309dfd544c37da9cba1dafe05f259c0c, 2026-12-07T22:31:24Z)
    Source: the mizu view layer's header. */
 
 #ifndef MORI_H
@@ -56,6 +56,9 @@ _Static_assert(MORI_FORMAT_BUFLEN <= MORI_IDENTIFIER_MAX,
    checks; DESIGN.md's remote-leaf rules). Outside SEXPTYPE space. */
 #define MORI_TAG_REF 33
 
+#define MORI_INDEX_NONE (-1)
+#define MORI_DBL_EXACT_MAX 9007199254740992ULL
+
 // Types -----------------------------------------------------------------------
 
 typedef struct mori_buf_s {
@@ -82,7 +85,7 @@ typedef struct mori_vec_s {
   mori_owned owned;
   const void *data;
   R_xlen_t length;
-  int32_t index;   /* -1 = standalone, >= 0 = element of ALTLIST */
+  int32_t index;   /* MORI_INDEX_NONE = standalone, else ALTLIST element */
 } mori_vec;
 
 typedef struct mori_list_view_s {
@@ -90,7 +93,7 @@ typedef struct mori_list_view_s {
   unsigned char *base;       /* points to child MORL start */
   int64_t region_size;       /* bounds all reads within this region */
   int32_t n_elements;
-  int32_t index;             /* -1 = root, >= 0 = sub-list */
+  int32_t index;             /* MORI_INDEX_NONE = root, else sub-list */
 } mori_list_view;
 
 _Static_assert(offsetof(mori_vec, owned) == 0 &&
@@ -111,8 +114,8 @@ SEXP mori_unserialize_from(unsigned char *src, size_t size);
 #define MORI_TEST_VIEW_FAIL_WRITE      4
 #define MORI_TEST_VIEW_FAIL_WRAP       5
 #define MORI_TEST_VIEW_FAIL_RESULT     6
-int mizu_test_view_mode(void);
-void mizu_test_view_created(const mori_shm *shm);
+int mori_test_view_mode(void);
+void mori_test_view_created(const mori_shm *shm);
 #endif
 
 static inline size_t mori_sizeof_elt(int type) {
@@ -148,28 +151,15 @@ static inline int mori_altrep_readable(SEXP x) {
   return pi != NULL && pi == px;
 }
 
-/* Apply a region header's S4 flag to a freshly wrapped view — after
-   attributes land, so a read never consults a class definition
-   (Rf_asS4 with complete = 0 sets the bit in place on a fresh object).
-   Call on a validated region (>= MORI_HEADER_SIZE bytes); embedders
-   wrapping MORH / MORS roots through the raw constructors call this
-   last. */
-static inline SEXP mori_apply_s4(SEXP x, const unsigned char *base) {
-  uint32_t flags;
-  memcpy(&flags, base + MORI_FLAGS_OFF, 4);
-  return (flags & MORI_FLAG_S4) ? Rf_asS4(x, TRUE, 0) : x;
-}
-
-/* The [32-35] flags word is a format word: the S4 bit is the only assigned
-   bit, and a set bit the reader does not know rejects the region as
-   corrupt or newer. Mirrors the vendored core's layout checks. */
+/* The core owns the [32-35] format-word check: a set bit the reader does
+   not know rejects the region as corrupt or newer. */
 static inline int mori_flags_known(const unsigned char *base) {
-  uint32_t flags;
-  memcpy(&flags, base + MORI_FLAGS_OFF, 4);
-  return (flags & ~MORI_FLAG_S4) == 0;
+  return mori_ext_flags_known(base);
 }
 
 // view.c ----------------------------------------------------------------------
+
+const void *mori_data_ro(SEXP x);
 
 void mori_altrep_init(DllInfo *dll, SEXP cache_wraps);
 
@@ -179,6 +169,12 @@ void mori_altrep_init(DllInfo *dll, SEXP cache_wraps);
    set is class = "integer64". */
 extern SEXP mori_int64_class;
 int mori_is_int64_any(SEXP x);
+
+static inline int mori_root_type(SEXP x) {
+  int type = TYPEOF(x);
+  if (type == LISTSXP) return VECSXP;
+  return mori_is_int64_any(x) ? MORI_TYPE_INT64 : type;
+}
 
 /* SHM extptr finalizers, defined alongside the wrap constructors that
    register them: mori_shm_finalizer releases this side's mapping only;
@@ -206,17 +202,8 @@ SEXP mori_restore_attrs(SEXP result, unsigned char *buf, size_t size);
    blob when present (the restore PROTECTs — the result may be a
    substituted value), the S4 flag applied last in both branches. Returns
    the possibly-converted view. */
-static inline SEXP mori_restore_tail(SEXP view, unsigned char *blob,
-                                          size_t attrs_size,
-                                          const unsigned char *base) {
-  if (attrs_size > 0) {
-    view = PROTECT(mori_restore_attrs(view, blob, attrs_size));
-    view = mori_apply_s4(view, base);
-    UNPROTECT(1);
-    return view;
-  }
-  return mori_apply_s4(view, base);
-}
+SEXP mori_restore_tail(SEXP view, unsigned char *blob, size_t attrs_size,
+                            const unsigned char *base);
 
 /* Layout oracle and writer for embedder-managed regions: the size pass
    walks the tree and returns 0 for anything the layout writer must not
@@ -283,8 +270,15 @@ int mori_path_entry(const unsigned char *base, int64_t region_size,
                          const int32_t *path, int path_len,
                          const unsigned char **leaf_base,
                          mori_morl_entry *out);
-int mori_parse_id(const char *s, char *name_out, size_t name_out_size,
-                  int32_t *path_out, int *path_len);
+typedef enum {
+  MORI_ID_BAD = -1,
+  MORI_ID_ROOT = 0,
+  MORI_ID_PATH = 1
+} mori_id_kind;
+
+mori_id_kind mori_parse_id(const char *s, char *name_out,
+                                    size_t name_out_size, int32_t *path_out,
+                                    int *path_len);
 SEXP mori_walk_path(unsigned char *base, int64_t region_size,
                     const int32_t *path, int path_len, SEXP keeper);
 /* The one resolve path behind every identifier resolve (the serialize
