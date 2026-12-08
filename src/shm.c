@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: e7757f89e2f369ec2b4300c2bf35965fb061c0f0 (commit e7757f89e2f369ec2b4300c2bf35965fb061c0f0, 2026-12-07T22:13:35Z)
+   Ref: a087103d301278b08c45b913dd9c01d878a331da (commit a087103d301278b08c45b913dd9c01d878a331da, 2026-12-08T13:51:52Z)
    Source: libmizu src/shm.c — the shared-memory region layer of mori. */
 
 /* The shared-memory region layer: create/map/unlink over POSIX shm or

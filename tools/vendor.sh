@@ -63,8 +63,8 @@
 
 set -euo pipefail
 
-MIZU_PIN="90b1be8e309dfd544c37da9cba1dafe05f259c0c"    # mizu: Harden view region validation (#58)
-LIBMIZU_PIN="e7757f89e2f369ec2b4300c2bf35965fb061c0f0" # libmizu: matching mizu core pin
+MIZU_PIN="c275e30922b27daac577ebb6b267068f46e6ca59"    # mizu: Enforce view tail protection (#60)
+LIBMIZU_PIN="a087103d301278b08c45b913dd9c01d878a331da" # libmizu: Enforce view tail protection (#34)
 MIZU_REPO="${MIZU_REPO:-https://github.com/shikokuchuo/mizu}"
 LIBMIZU_REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 SCRIPTDIR="$(cd "$(dirname "$0")" && pwd)"
