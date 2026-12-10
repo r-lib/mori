@@ -7,6 +7,14 @@ test_that("double vector round-trips via map_shared", {
   expect_identical(x, y[])
 })
 
+test_that("vector above the huge-page threshold round-trips", {
+  skip_on_os(c("mac", "windows"))
+  x <- as.double(seq_len(300000L))
+  sx <- share(x)
+  y <- map_shared(shared_name(sx))
+  expect_identical(y[], x)
+})
+
 test_that("integer vector round-trips via map_shared", {
   x <- 1:1000L
   sx <- share(x)

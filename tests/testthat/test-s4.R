@@ -8,10 +8,27 @@ test_that("S4 integer vector round-trips through share()", {
 })
 
 test_that("S4 object with slots round-trips", {
-  methods::setClass("moriS4Slotted", contains = "numeric",
-                    slots = c(note = "character"))
+  methods::setClass(
+    "moriS4Slotted",
+    contains = "numeric",
+    slots = c(note = "character")
+  )
   x <- methods::new("moriS4Slotted", c(1.5, 2.5), note = "hello")
   y <- share(x)
+  expect_true(isS4(y))
+  expect_identical(x, y)
+  expect_identical(methods::slot(y, "note"), "hello")
+})
+
+test_that("map_shared restores slots on an S4 list element", {
+  methods::setClass(
+    "moriS4NestedSlotted",
+    contains = "numeric",
+    slots = c(note = "character")
+  )
+  x <- methods::new("moriS4NestedSlotted", c(1.5, 2.5), note = "hello")
+  sx <- share(list(x))
+  y <- map_shared(shared_name(sx[[1]]))
   expect_true(isS4(y))
   expect_identical(x, y)
   expect_identical(methods::slot(y, "note"), "hello")
@@ -81,6 +98,16 @@ test_that("data-less S4 object passes through unchanged", {
   expect_false(is_shared(y))
   expect_true(isS4(y))
   expect_identical(x, y)
+})
+
+test_that("S4 pairlist passes through unchanged", {
+  methods::setOldClass("pairlist")
+  methods::setClass("moriS4Pairlist", contains = "pairlist")
+  x <- methods::new("moriS4Pairlist", pairlist(a = 1, b = 2))
+  y <- share(x)
+  expect_true(isS4(y))
+  expect_identical(y, x)
+  expect_false(is_shared(y))
 })
 
 test_that("serialize round-trip of a shared S4 vector keeps the bit", {
