@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: a087103d301278b08c45b913dd9c01d878a331da (commit a087103d301278b08c45b913dd9c01d878a331da, 2026-12-08T13:51:52Z)
+   Ref: 3fccb3b8bff47016570400cf450e674b4d599549 (commit 3fccb3b8bff47016570400cf450e674b4d599549, 2026-12-10T12:26:15Z)
 
    The shared-memory region layer of mori, vendored from libmizu: region
    create/map/unlink over POSIX shm / Win32 file mappings, plus the region

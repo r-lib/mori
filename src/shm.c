@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: a087103d301278b08c45b913dd9c01d878a331da (commit a087103d301278b08c45b913dd9c01d878a331da, 2026-12-08T13:51:52Z)
+   Ref: 3fccb3b8bff47016570400cf450e674b4d599549 (commit 3fccb3b8bff47016570400cf450e674b4d599549, 2026-12-10T12:26:15Z)
    Source: libmizu src/shm.c — the shared-memory region layer of mori. */
 
 /* The shared-memory region layer: create/map/unlink over POSIX shm or
@@ -36,17 +36,6 @@ static int mori_region_suffix_valid(const char *s) {
   return q != s && *q == '_' && mori_hex_valid(q + 1);
 }
 
-/* A wire-carried region name must be exactly the prefix plus
-   "<hex>_<hex>": it is length-bounded only before concatenation into
-   "/dev/shm%s" or handoff to the OS open, so a "/../" name would open
-   an arbitrary same-user file. */
-int mori_name_valid(const char *name) {
-  if (name == NULL) return 0;
-  const size_t prefix_len = sizeof(MORI_PREFIX_LITERAL) - 1;
-  for (size_t i = 0; i < prefix_len; i++)
-    if (name[i] != MORI_PREFIX_LITERAL[i]) return 0;
-  return mori_region_suffix_valid(name + prefix_len);
-}
 
 // Platform-specific SHM implementations --------------------------------------
 

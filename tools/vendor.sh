@@ -516,10 +516,10 @@ EOF
     echo "#endif /* MORI_REGION_H */"
   } > "$stage/mori_region.h"
 
-  # Strip the public handle API (its mori-vendor strip pair to EOF):
-  # unused by the view layer, and its TLS error record was the sole caller
-  # of err_tls.c's recorder — with both gone the read accessors have no
-  # readers either.
+  # Strip the wire-name validator (mori_parse_id gates every consumer open)
+  # and the public handle API (its mori-vendor strip pair to EOF): unused by
+  # the view layer, and its TLS error record was the sole caller of
+  # err_tls.c's recorder — with both gone the read accessors have no readers.
   cp "$libmizu_root/src/shm.c" "$stage/shm.c"
   strip_marked "$stage/shm.c"
 
