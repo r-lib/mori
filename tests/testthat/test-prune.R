@@ -99,6 +99,18 @@ test_that("prune_shared() keeps a live process's record", {
   gc()
 })
 
+test_that("prune_shared() ignores malformed mori-like filenames", {
+  skip_on_os(c("mac", "solaris"))
+  record <- tempfile(pattern = "mori_0_g", tmpdir = "/dev/shm")
+  expect_true(file.create(record))
+  defer(unlink(record))
+
+  pruned <- prune_shared()
+
+  expect_true(file.exists(record))
+  expect_false(paste0("/", basename(record)) %in% pruned)
+})
+
 # macOS registry-directory lifecycle: the directory <TMPDIR>/mori is created on
 # first share(), pruned once this process's last region is finalised, and
 # recreated on demand. macOS-only — Linux enumerates /dev/shm directly, Windows

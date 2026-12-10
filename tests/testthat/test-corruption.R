@@ -802,3 +802,72 @@ test_that("a path remote leaf resolves an integer64 terminal", {
   expect_identical(class(y), "integer64")
   expect_identical(unclass(y[]), c(1, 2))
 })
+
+test_that("element access errors on an unaligned directory offset", {
+  if (Sys.info()[["sysname"]] != "Linux") {
+    skip("requires file-backed /dev/shm (Linux only)")
+  }
+
+  name <- write_corrupt(c(
+    morl_header(n = 1L),
+    morl_entry(
+      data_offset = 136,
+      data_size = 8,
+      sexptype = REALSXP,
+      length = 1
+    ),
+    raw(48L)
+  ))
+  expect_error(map_shared(name)[[1]], "invalid element data")
+})
+
+test_that("map_shared() errors on a nonzero first string offset", {
+  if (Sys.info()[["sysname"]] != "Linux") {
+    skip("requires file-backed /dev/shm (Linux only)")
+  }
+
+  name <- write_corrupt(c(
+    mors_header(n = 1L, str_data_size = 192),
+    str_block(n = 1L, offs = c(1, 0), valid = as.raw(1L))
+  ))
+  expect_error(map_shared(name), "invalid string data")
+})
+
+test_that("remote leaf access errors on malformed identifier contents", {
+  if (Sys.info()[["sysname"]] != "Linux") {
+    skip("requires file-backed /dev/shm (Linux only)")
+  }
+
+  name <- write_corrupt(c(
+    morl_header(n = 1L),
+    morl_entry(
+      data_offset = 128,
+      data_size = 4,
+      sexptype = TAG_REF,
+      length = 1
+    ),
+    raw(32L),
+    charToRaw("junk")
+  ))
+  expect_error(map_shared(name)[[1]], "invalid MORL remote leaf")
+})
+
+test_that("attribute restoration errors on an invalid header validity pair", {
+  if (Sys.info()[["sysname"]] != "Linux") {
+    skip("requires file-backed /dev/shm (Linux only)")
+  }
+
+  name <- write_corrupt(c(
+    morl_header_v(n = 1L, voff = 0, vcount = 5),
+    morl_entry(
+      data_offset = 128,
+      data_size = 16,
+      sexptype = REALSXP,
+      attrs_size = 8,
+      length = 1
+    ),
+    raw(32L),
+    raw(16L)
+  ))
+  expect_error(map_shared(name)[[1]], "invalid element data")
+})
