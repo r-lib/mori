@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: c275e30922b27daac577ebb6b267068f46e6ca59 (commit c275e30922b27daac577ebb6b267068f46e6ca59, 2026-12-08T14:10:51Z)
+   Ref: 801f2247911558e0b2c32385189f95a384349126 (commit 801f2247911558e0b2c32385189f95a384349126, 2026-12-13T20:47:41Z)
    Source: mizu src/view.c — the ALTREP view layer of mori. */
 
 #include <limits.h>
@@ -2838,7 +2838,7 @@ void mori_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   mori_owned_tag = Rf_install(MORI_TAG_OWNED);
 
   /* the integer64 class singleton: a STRSXP does not self-root like an
-     interned tag, so preserve it explicitly (released at fini) */
+     interned tag, so preserve it explicitly */
   mori_int64_class = Rf_mkString("integer64");
   R_PreserveObject(mori_int64_class);
 

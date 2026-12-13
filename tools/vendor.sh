@@ -63,8 +63,8 @@
 
 set -euo pipefail
 
-MIZU_PIN="c275e30922b27daac577ebb6b267068f46e6ca59"    # mizu: Enforce view tail protection (#60)
-LIBMIZU_PIN="a087103d301278b08c45b913dd9c01d878a331da" # libmizu: Enforce view tail protection (#34)
+MIZU_PIN="801f2247911558e0b2c32385189f95a384349126"    # mizu: Support named factors (#71)
+LIBMIZU_PIN="4ce592028fe48ddf8691cd501a85d53a766dffc2" # libmizu: Support named factors (#47)
 MIZU_REPO="${MIZU_REPO:-https://github.com/shikokuchuo/mizu}"
 LIBMIZU_REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 SCRIPTDIR="$(cd "$(dirname "$0")" && pwd)"
@@ -532,10 +532,10 @@ EOF
   prepend_region_header "libmizu src/shm.c — the shared-memory region layer of mori." "$stage/shm.c"
 
   # The gate: no stray mizu/MIZU remnants may survive substitution.
-  # MORI_PYMIZU_CODEC_MAGIC is the one intentional MIZU_ infix (see the
-  # map's direct entry).
+  # MORI_PYMIZU_* carries the intentional MIZU_ infix (see the map's direct
+  # entry).
   if grep -nE 'PYMORI|mizu_|MIZU_|0x4D495A|MIZH|MIZS|MIZL|mizh_|mizs_|mizl_|mizu\.h|mizu_ext\.h|internal\.h' \
-      "$stage/mori_region.h" "$stage/shm.c" | grep -v 'MORI_PYMIZU_CODEC_MAGIC'; then
+      "$stage/mori_region.h" "$stage/shm.c" | grep -v 'MORI_PYMIZU_'; then
     echo "vendor: FAIL — stray mizu remnants above (region layer)" >&2
     exit 1
   fi
