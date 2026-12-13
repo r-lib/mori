@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: 3fccb3b8bff47016570400cf450e674b4d599549 (commit 3fccb3b8bff47016570400cf450e674b4d599549, 2026-12-10T12:26:15Z)
+   Ref: 4ce592028fe48ddf8691cd501a85d53a766dffc2 (commit 4ce592028fe48ddf8691cd501a85d53a766dffc2, 2026-12-13T20:11:13Z)
 
    The shared-memory region layer of mori, vendored from libmizu: region
    create/map/unlink over POSIX shm / Win32 file mappings, plus the region
@@ -105,7 +105,8 @@ typedef enum mori_errcat_e {
   MORI_ERRCAT_STOPPED,      /**< pool stopped, or its owner died (submit) */
   MORI_ERRCAT_STAGE,        /**< the binding's stage_fn returned nonzero */
   MORI_ERRCAT_INTERRUPTED,  /**< the binding's check hook returned nonzero */
-  MORI_ERRCAT_OTHER
+  MORI_ERRCAT_OTHER,
+  MORI_ERRCAT_NOT_PORTABLE  /**< no portable language-value representation */
 } mori_errcat;
 
 
@@ -304,11 +305,15 @@ MORI_STATIC_ASSERT(MORI_OPEN_CACHE_MAX == 16,
 
 /** The self-describing stream dispatch byte: payload byte 0 of an INLINE
    frame, where an R native stream carries 'B'/'X'/'A'. The core is
-   codec-agnostic; DESIGN.md's codec registry allocates the magic bytes
-   ('R' = mizu, 'P' = pymizu). 'R' here and MORI_DROP_R share the letter:
-   both denote an R-binding payload, in disjoint contexts. */
+   codec-agnostic; DESIGN.md's codec registry owns every allocation.
+   'R' here and MORI_DROP_R share the letter: both denote an R-binding
+   payload, in disjoint contexts. */
 #define MORI_CODEC_MAGIC 0x52u   /**< 'R' */
 #define MORI_PYMIZU_CODEC_MAGIC 0x50u   /**< 'P' */
+#define MORI_PYMIZU_BUNDLE_MAGIC 0x51u  /**< 'Q': pymizu self-contained
+   protocol-5 pickle bundle (form 0 only) */
+#define MORI_PYMIZU_PICKLE_MAGIC 0x80u  /**< pickle PROTO opcode;
+   the next byte is the protocol version (>= 2) */
 #define MORI_INTEROP_MAGIC 0x49u   /**< 'I': the interchange stream (DESIGN.md's
    Interchange codec section) */
 #define MORI_RSER_MAGIC_B 0x42u  /**< R native binary serialization: 'B' */
@@ -317,6 +322,8 @@ MORI_STATIC_ASSERT(MORI_OPEN_CACHE_MAX == 16,
 
 MORI_STATIC_ASSERT(MORI_CODEC_MAGIC == 0x52u &&
                    MORI_PYMIZU_CODEC_MAGIC == 0x50u &&
+                   MORI_PYMIZU_BUNDLE_MAGIC == 0x51u &&
+                   MORI_PYMIZU_PICKLE_MAGIC == 0x80u &&
                    MORI_INTEROP_MAGIC == 0x49u &&
                    MORI_RSER_MAGIC_B == 0x42u && MORI_RSER_MAGIC_X == 0x58u &&
                    MORI_RSER_MAGIC_A == 0x41u,
@@ -378,6 +385,12 @@ MORI_STATIC_ASSERT(MORI_LANG_NONE == 0 && MORI_LANG_BYTES == 1 &&
    factor attr shape whose class is the two-element strv
    c("ordered", "factor") — on the 'I' inline form, the layout attribute
    blob, and an Arrow frame's dictionary column */
+#define MORI_CAP_LABELED_STR (1u << 9) /**< reads labeled string attr
+   shapes: a strv with names, dim, or dim + dimnames — on the 'I' inline
+   form and a layout attribute blob */
+#define MORI_CAP_LABELED_FACTOR (1u << 10) /**< reads named factors: the
+   factor attr shape with an added names strv of the value's length — on
+   the 'I' inline form and a layout attribute blob */
 
 /** The identity word: the language in bits 0-7, the 32-bit capability mask
    in bits 32-63, bits 8-31 reserved: written zero and ignored by readers

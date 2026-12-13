@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: 3fccb3b8bff47016570400cf450e674b4d599549 (commit 3fccb3b8bff47016570400cf450e674b4d599549, 2026-12-10T12:26:15Z)
+   Ref: 4ce592028fe48ddf8691cd501a85d53a766dffc2 (commit 4ce592028fe48ddf8691cd501a85d53a766dffc2, 2026-12-13T20:11:13Z)
    Source: libmizu src/shm.c — the shared-memory region layer of mori. */
 
 /* The shared-memory region layer: create/map/unlink over POSIX shm or
@@ -846,6 +846,9 @@ MORI_COLD void mori_err_describe(mori_errcat category, const char **summary,
     *summary = "the region name is already in use";
     *hint = "Clear orphans of crashed processes with prune_shared() before a "
             "PID is reused.";
+    break;
+  case MORI_ERRCAT_NOT_PORTABLE:
+    *summary = "the value has no portable representation";
     break;
   default:
     *summary = "an unexpected error occurred";
