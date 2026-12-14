@@ -54,11 +54,13 @@ test_that("prune_shared() leaves live regions untouched", {
 })
 
 test_that("prune_shared() returns NULL when nothing is orphaned", {
+  skip_on_cran()
   prune_shared() # clear any pre-existing orphans
   expect_null(prune_shared()) # a second prune finds nothing to remove
 })
 
 test_that("prune_shared() removes a dead process's orphan", {
+  skip_on_cran()
   # Spawn a short-lived shell, capture its PID, and let R reap it (system()
   # waits before returning) so the PID is dead. Fabricate an orphan record
   # named for that PID; pruning classifies purely by the PID in the name, so
@@ -129,6 +131,7 @@ test_that("a live region keeps the registry directory", {
 })
 
 test_that("the registry directory is pruned once the last region is finalised", {
+  skip_on_cran()
   skip_on_os(c("linux", "solaris"))
   dir <- mori_registry_dir()
 
@@ -168,6 +171,7 @@ test_that("share() recreates the registry directory on demand", {
 })
 
 test_that("pruning an idle process does not create the registry directory", {
+  skip_on_cran()
   skip_on_os(c("linux", "solaris"))
   dir <- mori_registry_dir()
 
@@ -183,6 +187,7 @@ test_that("pruning an idle process does not create the registry directory", {
 })
 
 test_that("prune_shared() reaps regions of a SIGKILLed process", {
+  skip_on_cran()
   # A process killed with SIGKILL runs no finalizers, leaving a genuine
   # orphan: the region still exists when pruned, so unlinking it succeeds and
   # its name is reported (a gracefully-exited process's record names regions
