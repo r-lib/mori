@@ -116,11 +116,7 @@ mori_coverage_exclusions <- function(pkg = ".") {
     # DATAPTR on a VECSXP: no base R code path requests one.
     fn_span(altrep, "^static const void \\*mori_list_Dataptr_or_null\\("),
     fn_span(altrep, "^static void \\*mori_list_Dataptr\\("),
-    # foreign = 1 staging: the NA gate and the validity-section writes.
-    fn_span(
-      altrep,
-      "^static int mori_na_present\\(int type, const void \\*src, uint64_t n\\) \\{"
-    ),
+    # foreign = 1 staging: the validity-section writes.
     block_close(altrep, "^  if \\(foreign\\) \\{$"),
     block_close(altrep, "^  if \\(foreign && type != RAWSXP\\) \\{$"),
     block_close(altrep, "^  if \\(foreign && TYPEOF\\(x\\) != RAWSXP\\) \\{$"),
