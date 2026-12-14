@@ -1,13 +1,24 @@
 # mori (development version)
 
-* Region layout change (breaking): regions are incompatible with those created by mori 0.2.x — processes sharing regions on one machine must run the same mori minor version.
+## Breaking changes
+
+* Region layout change: regions are incompatible with those created by mori 0.2.x — processes sharing regions on one machine must run the same mori minor version.
 * The C layer is now vendored from mizu (ALTREP view layer) and libmizu (shared-memory region layer) via `tools/vendor.sh`; the string region layout is now Arrow large_utf8-shaped.
-* `[` on shared atomic vectors is now as fast as on plain vectors (#60, @michaelmayer2).
-* Fixed `[` subsetting of a shared vector materializing a full private copy (#59, @michaelmayer2).
-* `share()` now supports S4 objects built on vectors or lists (previously the S4 object bit was silently dropped).
+
+## New features
+
 * `share()` of a list or data frame holding an already-shared element now stores a reference to the existing region instead of copying the data — composing shared objects no longer duplicates memory, and the element keeps its original `shared_name()`.
+* `share()` now supports S4 objects built on vectors or lists (previously the S4 object bit was silently dropped).
+
+## Improvements
+
+* `[` on shared atomic vectors is now as fast as on plain vectors (#60, @michaelmayer2).
 * `share()` of attribute-heavy objects and nested lists is faster: the write pass no longer re-serializes each element just to measure its size.
 * `map_shared()` now reuses a cached read-only mapping for recently opened regions, so repeated opens of one region are cheaper. A pruned region's name may remain resolvable from this cache until its entry is evicted.
+
+## Fixes
+
+* Fixed `[` subsetting of a shared vector materializing a full private copy (#59, @michaelmayer2).
 * `prune_shared()` on macOS now returns only the regions it actually removed (previously it could also report a region that was already gone).
 * Fixed type confusion on unserialize when a shared string's content resembled a shared memory identifier (e.g. a stored `shared_name()` value).
 * Fixed a forked child process (e.g. `parallel::mclapply`) unlinking the parent's live region when garbage-collecting an inherited shared object.
