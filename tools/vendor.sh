@@ -63,8 +63,8 @@
 
 set -euo pipefail
 
-MIZU_PIN="801f2247911558e0b2c32385189f95a384349126"    # mizu: Support named factors (#71)
-LIBMIZU_PIN="4ce592028fe48ddf8691cd501a85d53a766dffc2" # libmizu: Support named factors (#47)
+MIZU_PIN="237f20f92995dccf9a7fb8e416844a014ec3e1d8"    # mizu: Use word-wise NA validity bitmap builds (#74)
+LIBMIZU_PIN="481f6bf5e023c743537c6a7863fb43368dece05f" # libmizu: Build NA validity bitmaps word-wise (#49)
 MIZU_REPO="${MIZU_REPO:-https://github.com/shikokuchuo/mizu}"
 LIBMIZU_REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 SCRIPTDIR="$(cd "$(dirname "$0")" && pwd)"

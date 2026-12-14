@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: 801f2247911558e0b2c32385189f95a384349126 (commit 801f2247911558e0b2c32385189f95a384349126, 2026-12-13T20:47:41Z)
+   Ref: 237f20f92995dccf9a7fb8e416844a014ec3e1d8 (commit 237f20f92995dccf9a7fb8e416844a014ec3e1d8, 2026-12-14T13:58:02Z)
    Source: mizu src/serialize.c — the exact-size serialize streams. */
 
 #include "mori.h"

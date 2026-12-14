@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: 4ce592028fe48ddf8691cd501a85d53a766dffc2 (commit 4ce592028fe48ddf8691cd501a85d53a766dffc2, 2026-12-13T20:11:13Z)
+   Ref: 481f6bf5e023c743537c6a7863fb43368dece05f (commit 481f6bf5e023c743537c6a7863fb43368dece05f, 2026-12-14T13:43:25Z)
    Source: libmizu src/shm.c — the shared-memory region layer of mori. */
 
 /* The shared-memory region layer: create/map/unlink over POSIX shm or
@@ -30,7 +30,7 @@ static int mori_hex_valid(const char *s) {
   return 1;
 }
 
-static int mori_region_suffix_valid(const char *s) {
+static MORI_MAYBE_UNUSED int mori_region_suffix_valid(const char *s) {
   const char *q = s;
   while ((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'f')) q++;
   return q != s && *q == '_' && mori_hex_valid(q + 1);

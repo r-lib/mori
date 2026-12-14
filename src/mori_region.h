@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: 4ce592028fe48ddf8691cd501a85d53a766dffc2 (commit 4ce592028fe48ddf8691cd501a85d53a766dffc2, 2026-12-13T20:11:13Z)
+   Ref: 481f6bf5e023c743537c6a7863fb43368dece05f (commit 481f6bf5e023c743537c6a7863fb43368dece05f, 2026-12-14T13:43:25Z)
 
    The shared-memory region layer of mori, vendored from libmizu: region
    create/map/unlink over POSIX shm / Win32 file mappings, plus the region
@@ -669,7 +669,8 @@ MORI_EXT_INLINE int mori_ext_morl_tag_ok(int32_t sexptype) {
    read as NA while a genuine NaN stays a value. The CPLX pair either
    part. */
 MORI_EXT_INLINE int mori_ext_na_real_bits(uint64_t bits) {
-  return ((bits >> 52) & 0x7FF) == 0x7FF && (uint32_t) bits == 0x7A2u;
+  return (bits & UINT64_C(0x7FF00000FFFFFFFF)) ==
+         UINT64_C(0x7FF00000000007A2);
 }
 MORI_EXT_INLINE int mori_ext_na_at(int type, const void *src, uint64_t i) {
   const unsigned char *p = (const unsigned char *) src;
@@ -806,8 +807,60 @@ MORI_EXT_INLINE int mori_ext_morl_elem_impl(const void *base, size_t size,
 MORI_EXT_INLINE uint64_t mori_ext_na_build_impl(int type, uint8_t *bitmap,
                                                const void *src, uint64_t n,
                                                uint64_t bit_off) {
-  uint64_t nulls = 0;
-  for (uint64_t i = 0; i < n; i++) {
+  const unsigned char *p = (const unsigned char *) src;
+  uint64_t nulls = 0, i = 0;
+  for (; i < n && ((bit_off + i) & 63) != 0; i++) {
+    const uint64_t bit = bit_off + i;
+    if (mori_ext_na_at(type, src, i)) {
+      bitmap[bit >> 3] &= (uint8_t) ~(1u << (bit & 7));
+      nulls++;
+    } else {
+      bitmap[bit >> 3] |= (uint8_t) (1u << (bit & 7));
+    }
+  }
+  /* Only full, aligned destination words take the wide store: the partial
+     head and tail must not touch bits or bytes outside the requested range. */
+  for (; n - i >= 64; i += 64) {
+    uint64_t word = 0;
+    switch (type) {
+    case MORI_TYPE_LGL:
+    case MORI_TYPE_INT:
+      for (unsigned j = 0; j < 64; j++) {
+        int32_t v;
+        memcpy(&v, p + 4 * (i + j), 4);
+        word |= (uint64_t) (v != MORI_NA_INT32) << j;
+      }
+      break;
+    case MORI_TYPE_REAL:
+      for (unsigned j = 0; j < 64; j++) {
+        uint64_t v;
+        memcpy(&v, p + 8 * (i + j), 8);
+        word |= (uint64_t) !mori_ext_na_real_bits(v) << j;
+      }
+      break;
+    case MORI_TYPE_CPLX:
+      for (unsigned j = 0; j < 64; j++) {
+        uint64_t v[2];
+        memcpy(v, p + 16 * (i + j), 16);
+        word |= (uint64_t) !(mori_ext_na_real_bits(v[0]) |
+                             mori_ext_na_real_bits(v[1])) << j;
+      }
+      break;
+    case MORI_TYPE_INT64:
+      for (unsigned j = 0; j < 64; j++) {
+        int64_t v;
+        memcpy(&v, p + 8 * (i + j), 8);
+        word |= (uint64_t) (v != MORI_NA_INT64) << j;
+      }
+      break;
+    default:
+      word = UINT64_MAX;
+      break;
+    }
+    memcpy(bitmap + ((bit_off + i) >> 3), &word, 8);
+    nulls += 64 - (unsigned) __builtin_popcountll(word);
+  }
+  for (; i < n; i++) {
     const uint64_t bit = bit_off + i;
     if (mori_ext_na_at(type, src, i)) {
       bitmap[bit >> 3] &= (uint8_t) ~(1u << (bit & 7));
