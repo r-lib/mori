@@ -17,6 +17,8 @@ development:
   mode: auto
 news:
   releases:
+  - text: "mori 0.3.0"
+    href: https://opensource.posit.co/blog/2026-12-16_mori-0-3-0/
   - text: "mori 0.2.0"
     href: https://opensource.posit.co/blog/2026-05-12_production-async-r/
   - text: "mori 0.1.0"
