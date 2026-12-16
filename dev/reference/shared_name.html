@@ -9,7 +9,7 @@ passed to map_shared() to open the same region in another process."><meta proper
 
     <a class="navbar-brand me-2" href="../index.html">mori</a>
 
-    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">0.2.2.9000</small>
+    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">0.3.0.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -78,12 +78,12 @@ recoverable via <code>sub("\\[.*$", "", shared_name(x))</code>.</p>
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="va">x</span> <span class="op">&lt;-</span> <span class="fu"><a href="share.html">share</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">100</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">shared_name</span><span class="op">(</span><span class="va">x</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "/mori_1cee_9aa7b93a"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "/mori_1c5a_d1fa3708"</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># A sub-object extracted from a shared list carries a bracketed index path:</span></span></span>
 <span class="r-in"><span><span class="va">lst</span> <span class="op">&lt;-</span> <span class="fu"><a href="share.html">share</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>a <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span>, b <span class="op">=</span> <span class="va">letters</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">shared_name</span><span class="op">(</span><span class="va">lst</span><span class="op">[[</span><span class="fl">2</span><span class="op">]</span><span class="op">]</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "/mori_1cee_9aa7b93b[2]"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "/mori_1c5a_d1fa3709[2]"</span>
 <span class="r-in"><span></span></span>
 </code></pre></div>
     </div>

@@ -2,6 +2,10 @@
 
 ## mori (development version)
 
+## mori 0.3.0
+
+CRAN release: 2026-12-15
+
 ### Breaking changes
 
 - Region layout change: regions are incompatible with those created by
