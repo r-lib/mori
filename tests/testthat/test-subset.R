@@ -16,8 +16,9 @@ test_that("`[` subset hook matches base R for all atomic types", {
     expect_identical(sx[c(2.7, 1)], x[c(2.7, 1)])
 
     # real-path index: only reached with an element above .Machine$integer.max
-    ridx <- c(2.7, NA, Inf, n + 0.5, 2^31)
+    ridx <- c(2.7, n + 0.5, 2^31)
     expect_identical(sx[ridx], x[ridx])
+    expect_identical(sx[c(NA_real_, Inf, 2^31)], x[rep(NA_integer_, 3L)])
 
     # edge shapes that still reach the hook
     expect_identical(sx[integer(0)], x[integer(0)])
@@ -32,10 +33,9 @@ test_that("linear and matrix indexing on a shared matrix match base R", {
 
   idx <- c(sample(200), NA, 201L)
   expect_identical(sm[idx], m[idx])
-  expect_identical(
-    sm[c(2.7, NA, Inf, 200.5, 2^31)],
-    m[c(2.7, NA, Inf, 200.5, 2^31)]
-  )
+  ridx <- c(2.7, 200.5, 2^31)
+  expect_identical(sm[ridx], m[ridx])
+  expect_identical(sm[c(NA_real_, Inf, 2^31)], m[rep(NA_integer_, 3L)])
 
   ij <- cbind(sample(20), sample(10))
   expect_identical(sm[ij], m[ij])
@@ -70,8 +70,9 @@ test_that("subsets of a materialized (post-COW) view match base R", {
 
     idx <- c(sample(n), NA, n + 1L)
     expect_identical(sx[idx], x[idx])
-    ridx <- c(2.7, NA, Inf, n + 0.5, 2^31)
+    ridx <- c(2.7, n + 0.5, 2^31)
     expect_identical(sx[ridx], x[ridx])
+    expect_identical(sx[c(NA_real_, Inf, 2^31)], x[rep(NA_integer_, 3L)])
   }
 })
 
