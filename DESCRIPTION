@@ -1,6 +1,6 @@
 Package: mori
 Title: Shared Memory for R Objects
-Version: 0.3.0
+Version: 0.3.0.9000
 Authors@R: c(
     person("Charlie", "Gao", , "charlie.gao@posit.co", role = c("aut", "cre"),
            comment = c(ORCID = "0000-0002-0750-061X")),
