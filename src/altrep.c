@@ -34,6 +34,12 @@ static mori_resolve_hook_fn mori_resolve_hook;
 
 static mori_open_hook_fn mori_open_hook;
 
+/* mori-efa prototype patch (NOT upstream; vendored files are normally never edited by hand):
+   mizu installs this hook through mizu_view_set_open_hook, but the setter is stripped when mori
+   vendors the view layer, so the pointer stays NULL. This re-adds a setter so src/efa.c can
+   resolve regions that live on another node. See ../mori-efa.patch. */
+void mori_set_open_hook(mori_open_hook_fn fn) { mori_open_hook = fn; }
+
 
 static mori_attrs_size_fn mori_attrs_size_hook;
 static mori_attrs_write_fn mori_attrs_write_hook;

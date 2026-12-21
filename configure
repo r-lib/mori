@@ -1,0 +1,38 @@
+#!/bin/sh
+# Optional EFA transport: look for libfabric (AWS EFA installer, a module, or the system) and generate src/Makevars.
+# Without libfabric, or off Linux, the package builds as plain mori and efa_enable() reports that EFA is unavailable.
+# Hints: EFA_HOME or LIBFABRIC_HOME (a prefix with include/rdma/fabric.h and lib/libfabric.so); MORI_EFA=no forces a plain build.
+: "${R_HOME:=$(R RHOME)}"
+CC=$("${R_HOME}/bin/R" CMD config CC)
+CFLAGS=$("${R_HOME}/bin/R" CMD config CFLAGS)
+found=""; libdir=""; ok=0; EFA_INC=""; EFA_LINK=""
+if [ "$(uname -s)" = "Linux" ] && [ "${MORI_EFA:-}" != "no" ]; then
+  for d in "${EFA_HOME:-}" "${LIBFABRIC_HOME:-}" /opt/amazon/efa ""; do
+    inc=""; lib=""
+    if [ -n "$d" ]; then
+      [ -f "$d/include/rdma/fabric.h" ] || continue
+      inc="-I$d/include"
+      for l in "$d/lib" "$d/lib64"; do ls "$l"/libfabric.so* >/dev/null 2>&1 && { lib="$l"; break; }; done
+      [ -n "$lib" ] || continue
+    fi
+    cat > conftest.c <<'EOT'
+#include <rdma/fabric.h>
+#include <rdma/fi_rma.h>
+int main(void) { struct fi_info *i = 0; return fi_getinfo(FI_VERSION(1, 18), 0, 0, 0, 0, &i); }
+EOT
+    if [ -n "$lib" ]; then link="-L$lib -lfabric"; else link="-lfabric"; fi
+    if $CC $CFLAGS $inc conftest.c -o conftest.out $link >/dev/null 2>&1; then ok=1; found="$d"; libdir="$lib"; EFA_INC="$inc"; EFA_LINK="$link"; break; fi
+  done
+  rm -f conftest.c conftest.out
+fi
+if [ "$ok" = 1 ]; then
+  # DT_RPATH (not RUNPATH): Rscript puts the system library directories in LD_LIBRARY_PATH, which would otherwise beat RUNPATH
+  # and pull in an older system libfabric instead of the one found here.
+  rp=""; [ -n "$libdir" ] && rp="-Wl,--disable-new-dtags -Wl,-rpath,$libdir"
+  CPP="$EFA_INC"; LIBS="$EFA_LINK -lrt -pthread $rp"; OBJ="efaf_pool.o efafetch.o"
+  echo "configure: EFA transport enabled (libfabric ${found:-in the default paths})"
+else
+  CPP="-DMORI_NO_EFA"; LIBS=""; OBJ=""
+  echo "configure: libfabric not found (or not Linux): building without the EFA transport"
+fi
+sed -e "s|@EFA_CPPFLAGS@|$CPP|" -e "s|@EFA_LIBS@|$LIBS|" -e "s|@EFA_OBJECTS@|$OBJ|" src/Makevars.in > src/Makevars
