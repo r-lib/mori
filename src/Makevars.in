@@ -1,0 +1,4 @@
+# Generated into src/Makevars by ./configure (do not edit src/Makevars).
+PKG_CPPFLAGS = @EFA_CPPFLAGS@
+PKG_LIBS = @EFA_LIBS@
+OBJECTS = altrep.o init.o serialize.o shm.o efa.o @EFA_OBJECTS@

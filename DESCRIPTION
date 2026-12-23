@@ -18,6 +18,7 @@ URL: https://mori.r-lib.org, https://github.com/r-lib/mori
 BugReports: https://github.com/r-lib/mori/issues
 Depends:
     R (>= 4.3)
+SystemRequirements: libfabric >= 2.0 with the EFA provider (optional, Linux; see INSTALL-EFA.md)
 Suggests:
     mirai,
     mizu,
