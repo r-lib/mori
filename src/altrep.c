@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: 237f20f92995dccf9a7fb8e416844a014ec3e1d8 (commit 237f20f92995dccf9a7fb8e416844a014ec3e1d8, 2026-12-14T13:58:02Z)
+   Ref: fc196e99af6a7a38007107abe5509d4db5ed1f38 (commit fc196e99af6a7a38007107abe5509d4db5ed1f38, 2026-12-26T20:43:17Z)
    Source: mizu src/view.c — the ALTREP view layer of mori. */
 
 #include <limits.h>
@@ -27,6 +27,7 @@ static R_altrep_class_t mori_string_class;
 static SEXP mori_shm_tag;    /* tag on SHM mapping extptrs (addr is mori_shm *) */
 static SEXP mori_host_tag;   /* tag on host-only unlink extptrs (addr is mori_shm *) */
 static SEXP mori_owned_tag;  /* tag on every view ALTREP data1 extptr; addr type dispatched via TYPEOF(x) */
+static SEXP mori_root_tag;   /* per-wrap shared-reference table context */
 SEXP mori_int64_class;       /* STRSXP(1) "integer64" — preserved at init */
 
 static mori_emit_hook_fn mori_emit_hook;
@@ -110,7 +111,7 @@ SEXP mori_test_view_geometry(void) {
 
 /* x is the attributed object (the hook qualifies it); attrs its
    serialized-form container (mori_get_attrs_for_serialize's). */
-static size_t mori_attrs_size(SEXP x, SEXP attrs,
+static size_t mori_attrs_size(SEXP x, SEXP attrs, int *ok, void *shared,
                                    mori_layout_plan *plan) {
   int interop = 0;
   size_t n = 0;
@@ -118,7 +119,18 @@ static size_t mori_attrs_size(SEXP x, SEXP attrs,
     n = mori_attrs_size_hook(x);
     interop = n != 0;
   }
-  if (!interop) n = mori_serialize_count(attrs);
+  if (!interop) {
+    n = 0;
+    if (shared != NULL)
+      n = mori_serialize_count_shared(attrs, shared);
+    if (n == 0) {
+      if (shared != NULL) {
+        if (ok != NULL) *ok = 0;
+        return 0;
+      }
+      n = mori_serialize_count(attrs);
+    }
+  }
   if (plan != NULL) {
     if (plan->n == plan->cap) {
       if (plan->cap > SIZE_MAX / 2)
@@ -158,9 +170,14 @@ static size_t mori_attrs_write(unsigned char *dst, size_t capacity,
     if (!interop) expected = mori_serialize_count(attrs);
   }
   mori_need(capacity, 0, expected);
-  size_t written = interop ?
-    mori_attrs_write_hook(dst, capacity, x) :
-    mori_serialize_into(dst, capacity, attrs);
+  size_t written;
+  if (interop) {
+    written = mori_attrs_write_hook(dst, capacity, x);
+  } else if (plan != NULL && plan->table_size != 0) {
+    written = mori_serialize_into_shared(dst, capacity, attrs, &plan->refs);
+  } else {
+    written = mori_serialize_into(dst, capacity, attrs);
+  }
   if (written != expected)
     Rf_error("mori: attribute blob write disagrees with its size pass");
   return written;
@@ -213,8 +230,11 @@ static inline int mori_oob(int64_t offset, int64_t size, int64_t region_size) {
 
 static int mori_morl_header_read(unsigned char *base, int64_t region_size,
                                       int32_t *n, int64_t *attrs_offset,
-                                      int64_t *attrs_size) {
+                                      int64_t *attrs_size, int root,
+                                      int64_t table[2]) {
   if (region_size < MORI_HEADER_SIZE) return -1;
+  int64_t local_table[2] = { 0, 0 };
+  if (table == NULL) table = local_table;
   uint32_t magic;
   int32_t count;
   int64_t offset, size;
@@ -227,14 +247,31 @@ static int mori_morl_header_read(unsigned char *base, int64_t region_size,
       mori_oob(offset, size, region_size) ||
       !mori_flags_known(base))
     return -1;
+  if (root) {
+    if (mori_morl_table(base, (size_t) region_size, table) != 0) return -1;
+  } else {
+    if (!mori_ext_table_absent(base)) return -1;
+    table[0] = table[1] = 0;
+  }
   *n = count;
   *attrs_offset = offset;
   *attrs_size = size;
   return 0;
 }
 
+static int mori_morl_elem_read(const unsigned char *base, size_t size,
+                                    int64_t index, mori_morl_entry *entry,
+                                    int root) {
+  if (size < MORI_HEADER_SIZE) return -1;
+  int64_t table[2];
+  if (root ? mori_morl_table(base, size, table) != 0 :
+             !mori_ext_table_absent(base))
+    return -1;
+  return mori_morl_elem(base, size, index, entry);
+}
+
 static int mori_attrs_blob(unsigned char *base, int64_t region_size,
-                                const int32_t *path, int path_len,
+                                const int32_t *path, int path_len, int root,
                                 unsigned char **blob, int64_t *blob_size,
                                 int *s4) {
   if (path_len < 0 || region_size < MORI_HEADER_SIZE) return -1;
@@ -248,7 +285,7 @@ static int mori_attrs_blob(unsigned char *base, int64_t region_size,
     if (tag == MORI_TYPE_VEC) {
       if (ent.data_offset < 0 || ent.data_size < MORI_HEADER_SIZE) return -1;
       return mori_attrs_blob(
-        (unsigned char *) leaf + ent.data_offset, ent.data_size, NULL, 0,
+        (unsigned char *) leaf + ent.data_offset, ent.data_size, NULL, 0, 0,
         blob, blob_size, s4
       );
     }
@@ -277,7 +314,7 @@ static int mori_attrs_blob(unsigned char *base, int64_t region_size,
     if (length < 0 || attrs_size < 0 ||
         (elt != 0 && length > (region_size - MORI_HEADER_SIZE) / elt) ||
         attrs_size > region_size - MORI_HEADER_SIZE - length * elt ||
-        !mori_flags_known(base))
+        !mori_flags_known(base) || !mori_ext_table_absent(base))
       return -1;
     if (elt == 0) return 1; /* the root wrapper owns the unsupported-type error */
     *blob = base + MORI_HEADER_SIZE + length * elt;
@@ -293,7 +330,7 @@ static int mori_attrs_blob(unsigned char *base, int64_t region_size,
     if (n < 0 || str_size < 0 || attrs32 < 0 ||
         str_size > region_size - MORI_HEADER_SIZE ||
         attrs32 > region_size - MORI_HEADER_SIZE - str_size ||
-        !mori_flags_known(base))
+        !mori_flags_known(base) || !mori_ext_table_absent(base))
       return -1;
     *blob = base + MORI_HEADER_SIZE + str_size;
     *blob_size = attrs32;
@@ -303,7 +340,7 @@ static int mori_attrs_blob(unsigned char *base, int64_t region_size,
     int32_t n;
     int64_t attrs_offset, attrs_size;
     if (mori_morl_header_read(base, region_size, &n, &attrs_offset,
-                                   &attrs_size) != 0)
+                                   &attrs_size, root, NULL) != 0)
       return -1;
     *blob = base + attrs_offset;
     *blob_size = attrs_size;
@@ -391,11 +428,12 @@ static void mori_set_attrs_from(SEXP result, SEXP attrs) {
 /* An R reader homes any attribute set, so the hook's apply is shape-free —
    a malformed blob rejects in the corrupt-region house style from the
    cursor's own errors. */
-SEXP mori_restore_attrs(SEXP result, unsigned char *buf, size_t size) {
+SEXP mori_restore_attrs(SEXP result, unsigned char *buf, size_t size,
+                             mori_root_ctx *root_ctx) {
   if (size > 0 && buf[0] == MORI_INTEROP_MAGIC &&
       mori_attrs_read_hook != NULL)
     return mori_attrs_read_hook(result, buf, size);
-  SEXP attrs = PROTECT(mori_unserialize_from(buf, size));
+  SEXP attrs = PROTECT(mori_unserialize_shared(buf, size, root_ctx));
   mori_set_attrs_from(result, attrs);
   UNPROTECT(1);
   return result;
@@ -408,9 +446,10 @@ static SEXP mori_apply_s4(SEXP x, const unsigned char *base) {
 }
 
 SEXP mori_restore_tail(SEXP view, unsigned char *blob, size_t attrs_size,
-                            const unsigned char *base) {
+                            const unsigned char *base,
+                            mori_root_ctx *root_ctx) {
   if (attrs_size > 0) {
-    view = PROTECT(mori_restore_attrs(view, blob, attrs_size));
+    view = PROTECT(mori_restore_attrs(view, blob, attrs_size, root_ctx));
     view = mori_apply_s4(view, base);
     UNPROTECT(1);
     return view;
@@ -483,9 +522,11 @@ static int mori_format_chain(SEXP keeper_extptr, int32_t leaf_index,
       if (rear == 0) return -1;
       path[--rear] = idx;
     }
-    hop = R_ExternalPtrProtected(hop);
+    hop = mori_keeper_next(hop);
   }
 
+  if (TYPEOF(hop) == EXTPTRSXP && R_ExternalPtrTag(hop) == mori_root_tag)
+    hop = mori_keeper_next(hop);
   if (TYPEOF(hop) != EXTPTRSXP || R_ExternalPtrTag(hop) != mori_shm_tag)
     return -2;
   mori_shm *shm = (mori_shm *) R_ExternalPtrAddr(hop);
@@ -590,6 +631,33 @@ static void mori_owned_finalizer(SEXP ptr) {
     free(o);
     R_ClearExternalPtr(ptr);
   }
+}
+
+static void mori_root_finalizer(SEXP ptr) {
+  mori_root_ctx *ctx = R_ExternalPtrAddr(ptr);
+  if (ctx != NULL) {
+    free(ctx);
+    R_ClearExternalPtr(ptr);
+  }
+}
+
+static mori_root_ctx *mori_root_from_keeper(SEXP keeper) {
+  if (TYPEOF(keeper) != EXTPTRSXP) return NULL;
+  if (R_ExternalPtrTag(keeper) == mori_root_tag)
+    return (mori_root_ctx *) R_ExternalPtrAddr(keeper);
+  if (R_ExternalPtrTag(keeper) != mori_owned_tag) return NULL;
+  mori_owned *owned = (mori_owned *) R_ExternalPtrAddr(keeper);
+  return owned != NULL ? owned->root_ctx : NULL;
+}
+
+SEXP mori_keeper_next(SEXP hop) {
+  if (TYPEOF(hop) != EXTPTRSXP) return R_NilValue;
+  if (R_ExternalPtrTag(hop) == mori_root_tag) {
+    SEXP holder = R_ExternalPtrProtected(hop);
+    if (TYPEOF(holder) != VECSXP || XLENGTH(holder) < 1) return R_NilValue;
+    return VECTOR_ELT(holder, 0);
+  }
+  return R_ExternalPtrProtected(hop);
 }
 
 // ALTREP atomic vector methods (shared by all 5 types) ------------------------
@@ -804,6 +872,7 @@ SEXP mori_vec_wrap(const void *data, R_xlen_t length, int sexptype,
   if (v == NULL) Rf_error("mori: allocation failure");
   v->owned.release = release;
   v->owned.release_arg = release_arg;
+  v->owned.root_ctx = mori_root_from_keeper(keeper);
   v->data = data;
   v->length = length;
   v->index = MORI_INDEX_NONE;
@@ -943,6 +1012,7 @@ SEXP mori_str_wrap(const unsigned char *region_base, R_xlen_t n,
 
   s->owned.release = release;
   s->owned.release_arg = release_arg;
+  s->owned.root_ctx = mori_root_from_keeper(keeper);
   s->validity = region_base + g.validity;
   s->offsets = region_base + g.offsets;
   s->encoding = region_base + g.encoding;
@@ -962,16 +1032,21 @@ SEXP mori_str_wrap(const unsigned char *region_base, R_xlen_t n,
 // Element extraction helper (shared by list Elt and open_path) ----------------
 
 static SEXP mori_unwrap_remote(unsigned char *base, int64_t region_size,
-                                    int32_t index);
+                                    int32_t index, int root);
 
 static SEXP mori_unwrap_element(unsigned char *base, int64_t region_size,
                                 int32_t index, SEXP keeper) {
 
+  int root = 0;
+  if (TYPEOF(keeper) == EXTPTRSXP && R_ExternalPtrTag(keeper) == mori_owned_tag) {
+    mori_list_view *owner = (mori_list_view *) R_ExternalPtrAddr(keeper);
+    root = owner != NULL && owner->index == MORI_INDEX_NONE;
+  }
   unsigned char *dir = base + MORI_MORL_ENTRY_OFF(index);
   int32_t tag;
   memcpy(&tag, dir + MORI_MORL_SEXPTYPE_OFF, sizeof(tag));
   if ((tag & ~MORI_ELEM_S4) == MORI_TAG_REF)
-    return mori_unwrap_remote(base, region_size, index);
+    return mori_unwrap_remote(base, region_size, index, root);
   /* The remote branch below still covers a peer changing the tag between
      this dispatch and the full entry read. */
 
@@ -1007,7 +1082,7 @@ static SEXP mori_unwrap_element(unsigned char *base, int64_t region_size,
     ));
     ((mori_str *) R_ExternalPtrAddr(R_altrep_data1(result)))->index = index;
   } else if (sexptype == MORI_TAG_REF) {
-    result = PROTECT(mori_unwrap_remote(base, region_size, index));
+    result = PROTECT(mori_unwrap_remote(base, region_size, index, root));
   } else if (sexptype != 0) {
     /* The claimed element data must fit within the directory entry's data
        region (minus trailing attributes) */
@@ -1021,8 +1096,9 @@ static SEXP mori_unwrap_element(unsigned char *base, int64_t region_size,
     ));
     ((mori_vec *) R_ExternalPtrAddr(R_altrep_data1(result)))->index = index;
   } else {
-    result = PROTECT(mori_unserialize_from(
-      base + (size_t) data_offset, (size_t) data_size
+    result = PROTECT(mori_unserialize_shared(
+      base + (size_t) data_offset, (size_t) data_size,
+      mori_root_from_keeper(keeper)
     ));
   }
 
@@ -1033,11 +1109,11 @@ static SEXP mori_unwrap_element(unsigned char *base, int64_t region_size,
       sexptype != MORI_TAG_REF) {
     unsigned char *blob;
     int64_t blob_size;
-    if (mori_attrs_blob(base, region_size, &index, 1, &blob, &blob_size,
+    if (mori_attrs_blob(base, region_size, &index, 1, 0, &blob, &blob_size,
                              NULL) != 0 || blob_size != attrs_size)
       Rf_error("mori: invalid element data");
     SEXP restored = PROTECT(mori_restore_attrs(
-      result, blob, (size_t) attrs_size
+      result, blob, (size_t) attrs_size, mori_root_from_keeper(keeper)
     ));
     if (s4) restored = Rf_asS4(restored, TRUE, 0);
     UNPROTECT(2);
@@ -1079,6 +1155,23 @@ static SEXP mori_unwrap_element(unsigned char *base, int64_t region_size,
  *   referenced column instead).
  */
 
+static SEXP mori_list_extptr(unsigned char *base, int64_t region_size,
+                                  int32_t n, int32_t index, SEXP keeper,
+                                  mori_root_ctx *ctx) {
+  mori_list_view *v = malloc(sizeof(mori_list_view));
+  if (v == NULL) Rf_error("mori: allocation failure");
+  v->owned.release = NULL;
+  v->owned.release_arg = NULL;
+  v->owned.root_ctx = ctx;
+  v->base = base;
+  v->region_size = region_size;
+  v->n_elements = n;
+  v->index = index;
+  SEXP ptr = R_MakeExternalPtr(v, mori_owned_tag, keeper);
+  R_RegisterCFinalizerEx(ptr, mori_owned_finalizer, TRUE);
+  return ptr;
+}
+
 /* Validate a MORL region and return a freshly allocated owned-tag extptr
    wrapping its mori_list_view. No ALTREP wrapper, no attribute restoration —
    suitable for path-walk intermediates whose ALTLIST view is never observed.
@@ -1093,26 +1186,31 @@ static SEXP mori_make_extptr(unsigned char *base, int64_t region_size,
                                   int64_t *out_attrs_size) {
 
   int32_t n;
-  int64_t attrs_offset, attrs_size;
+  int64_t attrs_offset, attrs_size, table[2] = { 0, 0 };
+  const int root = index == MORI_INDEX_NONE;
   if (mori_morl_header_read(base, region_size, &n, &attrs_offset,
-                                 &attrs_size) != 0)
+                                 &attrs_size, root, table) != 0)
     Rf_error("mori: invalid nested list region");
-
-  mori_list_view *v = malloc(sizeof(mori_list_view));
-  if (v == NULL) Rf_error("mori: allocation failure");
-  v->owned.release = NULL;
-  v->owned.release_arg = NULL;
-  v->base = base;
-  v->region_size = region_size;
-  v->n_elements = n;
-  v->index = index;
-
-  SEXP ptr = R_MakeExternalPtr(v, mori_owned_tag, keeper);
-  R_RegisterCFinalizerEx(ptr, mori_owned_finalizer, TRUE);
 
   if (out_attrs_offset != NULL) *out_attrs_offset = attrs_offset;
   if (out_attrs_size != NULL)   *out_attrs_size   = attrs_size;
-  return ptr;
+  if (root && table[0] != 0) {
+    SEXP holder = PROTECT(Rf_allocVector(VECSXP, 2));
+    SET_VECTOR_ELT(holder, 0, keeper);
+    SEXP ctx_ptr = PROTECT(R_MakeExternalPtr(NULL, mori_root_tag, holder));
+    R_RegisterCFinalizerEx(ctx_ptr, mori_root_finalizer, TRUE);
+    mori_root_ctx *ctx = calloc(1, sizeof(*ctx));
+    if (ctx == NULL) Rf_error("mori: allocation failure");
+    ctx->stream = base + (size_t) table[0] + MORI_MORL_TABLE_PREFIX_SIZE;
+    ctx->size = (size_t) table[1];
+    ctx->holder = holder;
+    R_SetExternalPtrAddr(ctx_ptr, ctx);
+    SEXP ptr = mori_list_extptr(base, region_size, n, index, ctx_ptr, ctx);
+    UNPROTECT(2);
+    return ptr;
+  }
+  return mori_list_extptr(base, region_size, n, index, keeper,
+                               mori_root_from_keeper(keeper));
 }
 
 SEXP mori_list_wrap(unsigned char *base, int64_t region_size, int32_t index,
@@ -1130,7 +1228,7 @@ SEXP mori_list_wrap(unsigned char *base, int64_t region_size, int32_t index,
   SEXP result = PROTECT(R_new_altrep(mori_list_class, ptr, R_NilValue));
 
   result = mori_restore_tail(result, base + (size_t) attrs_offset,
-                                  (size_t) attrs_size, base);
+                                  (size_t) attrs_size, base, v->owned.root_ctx);
 
   UNPROTECT(2);
   return result;
@@ -1456,7 +1554,7 @@ typedef struct {
   size_t left;
 } mori_sump;
 
-static size_t mori_nested_size(SEXP x, int *ok, int foreign,
+static size_t mori_nested_size(SEXP x, int *ok, void *shared, int foreign,
                                     mori_sump *sp,
                                     mori_layout_plan *plan);
 static size_t mori_nested_write(unsigned char *base, size_t capacity,
@@ -1479,7 +1577,7 @@ static int mori_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
    identity (a compact 1:1e8 becomes an 800 MB memcpy). The foreign mode
    relaxes this: the foreign filter has already vetted the tree, and the
    write copies any atomic ALTREP through *_GET_REGION. */
-static size_t mori_nested_size(SEXP x, int *ok, int foreign,
+static size_t mori_nested_size(SEXP x, int *ok, void *shared, int foreign,
                                     mori_sump *sp,
                                     mori_layout_plan *plan) {
 
@@ -1515,13 +1613,14 @@ static size_t mori_nested_size(SEXP x, int *ok, int foreign,
         any_remote = 1;
       } else {
         if (ok != NULL) { *ok = 0; UNPROTECT(1); return 0; }
-        elt_size = mori_serialize_count(elt);
+        elt_size = shared != NULL ? mori_serialize_count_shared(elt, shared) :
+          mori_serialize_count(elt);
       }
       UNPROTECT(1);
     } else if (type == VECSXP || (type == LISTSXP && !Rf_isS4(elt))) {
       SEXP coerced = (type == LISTSXP) ? Rf_coerceVector(elt, VECSXP) : elt;
       PROTECT(coerced);
-      elt_size = mori_nested_size(coerced, ok, foreign, sp, plan);
+      elt_size = mori_nested_size(coerced, ok, shared, foreign, sp, plan);
       UNPROTECT(1);
       if ((ok != NULL && !*ok) || elt_size == 0) return 0;
     } else if (mori_shm_eligible(type)) {
@@ -1544,8 +1643,9 @@ static size_t mori_nested_size(SEXP x, int *ok, int foreign,
       SEXP elt_attrs = PROTECT(mori_get_attrs_for_serialize(elt));
       size_t attrs_size = 0;
       if (mori_layout_has_attrs(elt_attrs, int64))
-        attrs_size = mori_attrs_size(elt, elt_attrs, plan);
+        attrs_size = mori_attrs_size(elt, elt_attrs, ok, shared, plan);
       UNPROTECT(1);
+      if (ok != NULL && !*ok) return 0;
       if (attrs_size > INT32_MAX ||
           !mori_size_add(raw_size, attrs_size, &elt_size)) {
         if (ok != NULL) *ok = 0;
@@ -1562,7 +1662,16 @@ static size_t mori_nested_size(SEXP x, int *ok, int foreign,
         }
       }
     } else {
-      elt_size = mori_serialize_count(elt);
+      elt_size = 0;
+      if (shared != NULL)
+        elt_size = mori_serialize_count_shared(elt, shared);
+      if (elt_size == 0) {
+        if (shared != NULL) {
+          if (ok != NULL) *ok = 0;
+          return 0;
+        }
+        elt_size = mori_serialize_count(elt);
+      }
     }
 
     size_t aligned;
@@ -1575,8 +1684,9 @@ static size_t mori_nested_size(SEXP x, int *ok, int foreign,
 
   SEXP attrs = PROTECT(mori_get_attrs_for_serialize(x));
   size_t attrs_size = (attrs != R_NilValue) ?
-    mori_attrs_size(x, attrs, plan) : 0;
+    mori_attrs_size(x, attrs, ok, shared, plan) : 0;
   UNPROTECT(1);
+  if (ok != NULL && !*ok) return 0;
   size_t aligned;
   if (attrs_size > INT64_MAX || !mori_size_align(attrs_size, &aligned) ||
       !mori_size_add(total, aligned, &total)) {
@@ -1727,8 +1837,10 @@ static size_t mori_nested_write(unsigned char *base, size_t capacity,
       UNPROTECT(1);
       cur = mori_write_advance(cur, data_size, capacity);
     } else {
-      size_t elt_size = mori_serialize_into(base + cur, capacity - cur,
-                                                 elt);
+      size_t elt_size = plan != NULL && plan->table_size != 0 ?
+        mori_serialize_into_shared(base + cur, capacity - cur, elt,
+                                        &plan->refs) :
+        mori_serialize_into(base + cur, capacity - cur, elt);
       if (elt_size > INT64_MAX)
         Rf_error("mori: serialized leaf is too large");
       entry.sexptype = 0;
@@ -1888,7 +2000,7 @@ static size_t morh_size(SEXP x, int foreign, mori_layout_plan *plan) {
   if (!mori_int64_leaf(x, TYPEOF(x))) {
     SEXP attrs = PROTECT(mori_get_attrs_for_serialize(x));
     if (attrs != R_NilValue &&
-        !mori_size_add(total, mori_attrs_size(x, attrs, plan), &total)) {
+        !mori_size_add(total, mori_attrs_size(x, attrs, NULL, NULL, plan), &total)) {
       UNPROTECT(1);
       return 0;
     }
@@ -2008,7 +2120,8 @@ static size_t mors_size(SEXP x, mori_layout_plan *plan) {
   size_t str_size = mori_string_data_size(x);
   if (str_size == 0) return 0;
   SEXP attrs = PROTECT(mori_get_attrs_for_serialize(x));
-  size_t attrs_size = (attrs != R_NilValue) ? mori_attrs_size(x, attrs, plan) : 0;
+  size_t attrs_size = (attrs != R_NilValue) ?
+    mori_attrs_size(x, attrs, NULL, NULL, plan) : 0;
   UNPROTECT(1);
   size_t total;
   if (attrs_size > INT32_MAX ||
@@ -2061,6 +2174,22 @@ static size_t mors_write(unsigned char *base, size_t capacity, SEXP x,
   return total;
 }
 
+static size_t mori_table_total(mori_layout_plan *plan, size_t content) {
+  if (plan == NULL || !plan->refs.table || plan->refs.used == 0) return content;
+  SEXP objects = PROTECT(mori_shared_ref_seal(&plan->refs));
+  const size_t stream_size = mori_serialize_count(objects);
+  UNPROTECT(1);
+  size_t end, total;
+  if (stream_size == 0 || stream_size > INT64_MAX ||
+      !mori_size_add(stream_size, MORI_MORL_TABLE_PREFIX_SIZE, &end) ||
+      !mori_size_add(content, end, &end) ||
+      !mori_size_align(end, &total) || total > INT64_MAX)
+    Rf_error("mori: shared reference table geometry overflow");
+  plan->table_offset = content;
+  plan->table_size = stream_size;
+  return total;
+}
+
 /* Shared size dispatcher for the host (mori_create) and embedder
    (mori_layout_size) paths. ok == NULL vets nothing — the host path
    materializes foreign ALTREPs through DATAPTR_RO at write. The embedder
@@ -2070,8 +2199,8 @@ static size_t mors_write(unsigned char *base, size_t capacity, SEXP x,
    staging mode relaxes the ALTREP rejection (the write copies through
    *_GET_REGION). Non-layoutable types also return 0 — never ambiguous:
    every region opens with a 64-byte header. */
-static size_t mori_layout_size_impl(SEXP x, int *ok, int foreign,
-                                         mori_sump *sp,
+static size_t mori_layout_size_impl(SEXP x, int *ok, void *shared,
+                                         int foreign, mori_sump *sp,
                                          mori_layout_plan *plan) {
   if (ok != NULL && !foreign) {
     if (ALTREP(x) && !mori_view_check(x) && !mori_altrep_readable(x)) {
@@ -2087,7 +2216,8 @@ static size_t mori_layout_size_impl(SEXP x, int *ok, int foreign,
     } else {
       PROTECT(x);
     }
-    size_t total = mori_nested_size(x, ok, foreign, sp, plan);
+    size_t total = mori_nested_size(x, ok, shared, foreign, sp, plan);
+    if (total != 0) total = mori_table_total(plan, total);
     UNPROTECT(1);
     return total;
   }
@@ -2096,6 +2226,42 @@ static size_t mori_layout_size_impl(SEXP x, int *ok, int foreign,
   return 0;
 }
 
+
+static size_t mori_table_write(unsigned char *base, size_t capacity,
+                                    mori_layout_plan *plan, size_t content) {
+  if (plan == NULL || plan->table_size == 0) return content;
+  if (!plan->refs.table || plan->root == R_NilValue ||
+      content != plan->table_offset || plan->at != plan->n)
+    Rf_error("mori: layout write disagrees with its size pass");
+  size_t body;
+  if (!mori_size_add(content, MORI_MORL_TABLE_PREFIX_SIZE, &body))
+    Rf_error("mori: shared reference table geometry overflow");
+  mori_need(capacity, content, MORI_MORL_TABLE_PREFIX_SIZE);
+  mori_need(capacity, body, plan->table_size);
+  const int64_t stream_size = (int64_t) plan->table_size;
+  mori_put(base, capacity, content, &stream_size,
+                MORI_MORL_TABLE_PREFIX_SIZE);
+  SEXP objects = VECTOR_ELT(plan->root, 0);
+  if (objects == R_NilValue ||
+      (size_t) XLENGTH(objects) != plan->refs.used)
+    Rf_error("mori: layout write disagrees with its size pass");
+  const size_t written = mori_serialize_into(base + body, capacity - body,
+                                                  objects);
+  size_t end, total;
+  if (written != plan->table_size ||
+      plan->refs.count_calls != plan->refs.write_calls ||
+      !mori_size_add(body, written, &end) ||
+      !mori_size_align(end, &total) || total > INT64_MAX)
+    Rf_error("mori: layout write disagrees with its size pass");
+  mori_need(capacity, 0, total);
+  const int64_t table_offset = (int64_t) plan->table_offset;
+  uint32_t flags;
+  memcpy(&flags, base + MORI_FLAGS_OFF, 4);
+  flags |= MORI_HDR_FLAG_MORL_TABLE;
+  memcpy(base + MORI_MORL_TABLE_OFF, &table_offset, 8);
+  memcpy(base + MORI_FLAGS_OFF, &flags, 4);
+  return total;
+}
 
 static size_t mori_layout_write_impl(unsigned char *base, size_t capacity,
                                           SEXP x, int foreign, int staged,
@@ -2110,6 +2276,7 @@ static size_t mori_layout_write_impl(unsigned char *base, size_t capacity,
     }
     size_t total = mori_nested_write(base, capacity, x, foreign,
                                           clear_header, plan);
+    total = mori_table_write(base, capacity, plan, total);
     UNPROTECT(1);
     return total;
   }
@@ -2187,9 +2354,14 @@ static void mori_write_cleanup(void *data, Rboolean jump) {
 SEXP mori_create(SEXP x) {
   if (mori_view_check(x)) return x;
 
-  mori_layout_plan plan = { 0 };
-  size_t total = mori_layout_size_impl(x, NULL, 0, NULL, &plan);
-  if (total == 0) return x;
+  SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
+  mori_layout_plan plan = { .root = holder };
+  mori_layout_plan_reset(&plan);
+  size_t total = mori_layout_size_impl(x, NULL, &plan.refs, 0, NULL, &plan);
+  if (total == 0) {
+    UNPROTECT(1);
+    return x;
+  }
 
   mori_shm *shm;
   int rc = mori_shm_create_heap(&shm, total);
@@ -2203,7 +2375,7 @@ SEXP mori_create(SEXP x) {
   R_UnwindProtect(mori_write_run, &ctx,
                   mori_write_cleanup, &ctx, cont);
   SEXP result = PROTECT(ctx.result);
-  UNPROTECT(2);
+  UNPROTECT(3);
   if (ctx.wrapped) R_ReleaseObject(ctx.shm_ptr);
   return result;
 }
@@ -2230,7 +2402,7 @@ static SEXP mori_open_vector(SEXP shm_ptr) {
   unsigned char *blob;
   int64_t attrs_size;
   const int locate_rc = mori_attrs_blob(
-    base, region_size, NULL, 0, &blob, &attrs_size, NULL
+    base, region_size, NULL, 0, 1, &blob, &attrs_size, NULL
   );
   if (locate_rc < 0)
     Rf_error("mori: invalid or corrupted shared memory region");
@@ -2247,7 +2419,7 @@ static SEXP mori_open_vector(SEXP shm_ptr) {
     base + MORI_HEADER_SIZE, (R_xlen_t) length, sexptype, shm_ptr, NULL, NULL
   ));
 
-  result = mori_restore_tail(result, blob, (size_t) attrs_size, base);
+  result = mori_restore_tail(result, blob, (size_t) attrs_size, base, NULL);
 
   UNPROTECT(1);
   return result;
@@ -2260,7 +2432,7 @@ static SEXP mori_open_string(SEXP shm_ptr) {
   int64_t region_size = (int64_t) shm->size;
   unsigned char *blob;
   int64_t attrs_size;
-  if (mori_attrs_blob(base, region_size, NULL, 0, &blob, &attrs_size,
+  if (mori_attrs_blob(base, region_size, NULL, 0, 1, &blob, &attrs_size,
                            NULL) != 0)
     Rf_error("mori: invalid or corrupted shared memory region");
   int64_t n, str_data_size;
@@ -2271,7 +2443,7 @@ static SEXP mori_open_string(SEXP shm_ptr) {
     base + MORI_HEADER_SIZE, (R_xlen_t) n, str_data_size, shm_ptr, NULL, NULL
   ));
 
-  result = mori_restore_tail(result, blob, (size_t) attrs_size, base);
+  result = mori_restore_tail(result, blob, (size_t) attrs_size, base, NULL);
 
   UNPROTECT(1);
   return result;
@@ -2345,7 +2517,7 @@ mori_shm *mori_chain_shm(SEXP x) {
     return NULL;
   SEXP hop = R_ExternalPtrProtected(d1);
   while (TYPEOF(hop) == EXTPTRSXP && R_ExternalPtrTag(hop) != mori_shm_tag)
-    hop = R_ExternalPtrProtected(hop);
+    hop = mori_keeper_next(hop);
   if (TYPEOF(hop) != EXTPTRSXP) return NULL;
   mori_shm *shm = (mori_shm *) R_ExternalPtrAddr(hop);
   if (shm == NULL || shm->addr == NULL) return NULL;
@@ -2614,14 +2786,16 @@ int mori_path_entry(const unsigned char *base, int64_t region_size,
   int64_t cur_size = region_size;
   for (int k = 0; k < path_len - 1; k++) {
     mori_morl_entry step;
-    if (mori_morl_elem(cur, (size_t) cur_size, path[k], &step) != 0 ||
+    if (mori_morl_elem_read(cur, (size_t) cur_size, path[k], &step,
+                                 k == 0) != 0 ||
         (step.sexptype & ~(int32_t) MORI_MORL_S4) != MORI_TYPE_VEC ||
         step.attrs_size != 0)
       return -1;
     cur += step.data_offset;
     cur_size = step.data_size;
   }
-  if (mori_morl_elem(cur, (size_t) cur_size, path[path_len - 1], out) != 0)
+  if (mori_morl_elem_read(cur, (size_t) cur_size, path[path_len - 1], out,
+                               path_len == 1) != 0)
     return -1;
   *leaf_base = cur;
   return 0;
@@ -2679,10 +2853,11 @@ static int mori_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
    Every decline is the corrupt-or-newer shape — behind the capability
    gate, meeting one unadvertised is exactly that. */
 static SEXP mori_unwrap_remote(unsigned char *base, int64_t region_size,
-                                    int32_t index) {
+                                    int32_t index, int root) {
 
   mori_morl_entry entry;
-  if (mori_morl_elem(base, (size_t) region_size, index, &entry) != 0 ||
+  if (mori_morl_elem_read(base, (size_t) region_size, index, &entry,
+                               root) != 0 ||
       entry.sexptype != MORI_TAG_REF)
     Rf_error("mori: invalid MORL remote leaf — corrupt or newer region");
   int64_t claim = entry.valid[1];
@@ -2788,6 +2963,7 @@ void mori_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   mori_shm_tag = Rf_install(MORI_TAG_SHM);
   mori_host_tag = Rf_install(MORI_TAG_HOST);
   mori_owned_tag = Rf_install(MORI_TAG_OWNED);
+  mori_root_tag = Rf_install(MORI_TAG_ROOT);
 
   /* the integer64 class singleton: a STRSXP does not self-root like an
      interned tag, so preserve it explicitly */

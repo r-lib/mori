@@ -1,3 +1,39 @@
+test_that("cross-span references stay shared without losing identity", {
+  x <- local({
+    e <- new.env(parent = baseenv())
+    e$n <- 0
+    inc <- function() n <<- n + 1
+    get <- function() n
+    environment(inc) <- environment(get) <- e
+    list(inc = inc, get = get, pad = numeric(4200L))
+  })
+  sx <- share(x)
+  expect_true(is_shared(sx))
+  y <- map_shared(shared_name(sx))
+  y$inc()
+  expect_identical(y$get(), 1)
+  expect_identical(environment(y$inc), environment(y$get))
+  expect_true(is_shared(y$pad))
+})
+
+test_that("same-span references and ordinary lists keep their layouts", {
+  e <- new.env(parent = emptyenv())
+  leaf <- new.env(parent = emptyenv())
+  leaf$a <- e
+  leaf$b <- e
+  sx <- share(list(leaf, numeric(4200L)))
+  expect_true(is_shared(sx))
+  y <- map_shared(shared_name(sx))
+  expect_identical(y[[1L]]$a, y[[1L]]$b)
+
+  x <- list(a = 1:5, b = list(c = letters))
+  sx <- share(x)
+  expect_true(is_shared(sx))
+  y <- map_shared(shared_name(sx))
+  expect_identical(y$a[], x$a)
+  expect_identical(y$b$c, x$b$c)
+})
+
 test_that("nested list round-trips via map_shared", {
   x <- list(a = 1:5, b = list(c = 6:10, d = letters))
   sx <- share(x)

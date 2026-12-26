@@ -8,6 +8,7 @@
 # being silently renamed).
 mizu_view_mizl_remote_walk	mori_morl_remote_walk
 mizu_view_mizl_header_read	mori_morl_header_read
+mizu_view_mizl_elem_read	mori_morl_elem_read
 mizu_view_check	mori_view_check
 mizu_view_list_s	mori_list_view_s	b
 mizu_view_list	mori_list_view	b
@@ -25,6 +26,8 @@ mizu_shm	mori_shm	b
 mizu_ext_na_real_bits	mori_ext_na_real_bits
 mizu_ext_flags_known	mori_ext_flags_known
 mizu_ext_atomic_tag_ok	mori_ext_atomic_tag_ok
+mizu_ext_table_absent	mori_ext_table_absent
+mizu_mizl_table	mori_morl_table
 mizu_valid_kind	mori_valid_kind
 mizu_test_view_	mori_test_view_
 mizu_mizh_validity_set	mori_morh_validity_set
@@ -37,6 +40,7 @@ mizu_na_build	mori_na_build
 mizu_type_e	mori_type_e
 mizu_ext.h	mori_region.h
 MIZU_ZC_REFCOUNT_OFF	MORI_ZC_REFCOUNT_OFF
+MIZU_HDR_FLAG_MIZL_TABLE	MORI_HDR_FLAG_MORL_TABLE
 MIZU_HDR_VALID_COUNT	MORI_HDR_VALID_COUNT
 MIZU_HDR_VALID_OFF	MORI_HDR_VALID_OFF
 MIZU_PREFIX_LITERAL	MORI_PREFIX_LITERAL

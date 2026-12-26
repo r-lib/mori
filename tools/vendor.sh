@@ -63,8 +63,8 @@
 
 set -euo pipefail
 
-MIZU_PIN="237f20f92995dccf9a7fb8e416844a014ec3e1d8"    # mizu: Use word-wise NA validity bitmap builds (#74)
-LIBMIZU_PIN="481f6bf5e023c743537c6a7863fb43368dece05f" # libmizu: Build NA validity bitmaps word-wise (#49)
+MIZU_PIN="fc196e99af6a7a38007107abe5509d4db5ed1f38"    # mizu: Preserve shared references in large list trees (#83)
+LIBMIZU_PIN="188071900ceabd64b85f76dbb89026755944f180" # libmizu: Preserve shared references in MIZL layouts (#55)
 MIZU_REPO="${MIZU_REPO:-https://github.com/shikokuchuo/mizu}"
 LIBMIZU_REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 SCRIPTDIR="$(cd "$(dirname "$0")" && pwd)"
@@ -493,9 +493,13 @@ EOF
     echo
     carve_key "$libmizu_root/include/mizu_ext.h" mizl-elem-impl
     echo
+    carve_key "$libmizu_root/include/mizu_ext.h" mizl-table-impl
+    echo
     carve_key "$libmizu_root/include/mizu_ext.h" na-build-impl
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* The sentinels-to-bitmap scan' '^/\*\* The bitmap-to-sentinels copy'
+    echo
+    carve_key "$libmizu_root/include/mizu_ext.h" mizl-table
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* One bounds-checked MIZL directory entry' '^/\*\* The sentinels-to-bitmap scan'
     echo
