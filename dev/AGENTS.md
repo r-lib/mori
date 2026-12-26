@@ -132,8 +132,9 @@ bash tools/vendor.sh --check            # drift gate: recompute src/VENDOR's has
   [`shared_name()`](https://mori.r-lib.org/dev/reference/shared_name.md)s;
   `map_shared(shared_name(sub))` opens them directly. The OS region name
   is the prefix before `[` (`sub("\\[.*$", "", shared_name(x))`).
-- **Pass-through**: everything else (environments, closures, language,
-  NULL) is returned unchanged; no SHM created.
+- **Top-level pass-through**: everything the layouts do not cover
+  (environments, closures, language, NULL) is returned unchanged; no SHM
+  created.
 
 ## Concurrency Model
 
@@ -166,12 +167,21 @@ bash tools/vendor.sh --check            # drift gate: recompute src/VENDOR's has
     Idempotence required: re-sharing a sub-list view must not allocate a
     fresh root region (would break
     [`shared_name()`](https://mori.r-lib.org/dev/reference/shared_name.md)).
-1.  Otherwise sizes via `mori_layout_size_impl(x, NULL, 0, NULL, &plan)`
+1.  Otherwise sizes via
+    `mori_layout_size_impl(x, NULL, &plan.refs, 0, NULL, &plan)`
     (`ok = NULL`, `foreign = 0` — no vetoes; non-mori ALTREPs
     materialize through `DATAPTR_RO` at write) and writes via
     `mori_layout_write_plan(base, total, x, 0, &plan)` inside an
     `R_UnwindProtect` staging arm (a longjmp closes and unlinks the
-    fresh region); 0 size → `x` returned as-is. Type ladder:
+    fresh region); 0 size → `x` returned as-is. Each serialized leaf and
+    R-serialized attribute blob uses a persist hook: every distinct
+    environment, external pointer or weak reference gets a canonical
+    1-based index and is serialized once into a hook-free table in the
+    root MORL. The write pass consumes the recorded indices without
+    reassigning them, and the table is appended after all other sections
+    and published only after it is complete. A protected holder roots
+    the table objects across both passes. Nested MORLs inherit the root
+    table; MORH, MORS and foreign writes never emit one. Type ladder:
     `VECSXP`/`LISTSXP` → MORL (pairlists coerced to VECSXP at every
     level; data frames included), `STRSXP` → MORS, atomics
     (`REALSXP`/`INTSXP`/`LGLSXP`/`RAWSXP`/`CPLXSXP`) → MORH, everything
@@ -205,16 +215,17 @@ mizu, and `tools/vendor.sh` strips the parts mori never calls (see the
 vendoring note above). What remains:
 
 - **Layout writer (internal)**:
-  `mori_layout_size_impl(x, ok, foreign, sp, plan)` /
+  `mori_layout_size_impl(x, ok, shared, foreign, sp, plan)` /
   `mori_layout_write_plan(base, capacity, x, foreign, plan)` — the
   exported wrappers (`mori_layout_size`/`_sums`/`_plan`,
   `mori_layout_write`) are stripped; `mori_create` drives the size impl
   and the plan write directly, the `mori_layout_plan` carrying the
-  pre-order attribute-size recording between them. The S4 object bit
-  rides the layouts: header flags word at offset 32 (`MORI_FLAG_S4`) for
-  MORH/MORS/MORL roots and nested lists, bit 30 of the directory entry’s
-  `sexptype` (`MORI_ELEM_S4`) for vector/string leaves; applied with
-  `Rf_asS4` after attributes land. The `ok`/`sp` veto machinery and the
+  pre-order attribute sizes, shared-reference indices and root-table
+  geometry between them. The S4 object bit rides the layouts: header
+  flags word at offset 32 (`MORI_FLAG_S4`) for MORH/MORS/MORL roots and
+  nested lists, bit 30 of the directory entry’s `sexptype`
+  (`MORI_ELEM_S4`) for vector/string leaves; applied with `Rf_asS4`
+  after attributes land. The `ok`/`sp` veto machinery and the
   `foreign = 1` staging mode (validity sections, `*_GET_REGION` copies
   of admitted ALTREP atomics) are retained but dead in mori (`ok`/`sp`
   always NULL, `foreign` always 0) — they are excluded from coverage
@@ -227,10 +238,13 @@ vendoring note above). What remains:
 - **Wrap constructors**: `mori_vec_wrap` / `mori_str_wrap` /
   `mori_list_wrap` build views over memory, pinning `keeper` via the
   data1 extptr’s protected slot; each takes a `release` once-hook (see
-  Internal State — never armed in mori). `mori_restore_attrs` reapplies
-  a trailing attribute blob: the read hook’s encoding when the blob’s
+  Internal State — never armed in mori). A table-bearing root list
+  inserts a `mori_root_tag` context into the keeper chain; nested views
+  share its lazy reference-table cache. `mori_restore_attrs` reapplies a
+  trailing attribute blob: the read hook’s encoding when the blob’s
   first byte is the ‘I’ interchange magic (`MORI_INTEROP_MAGIC`), else
-  `R_Unserialize`.
+  `mori_unserialize_shared`, whose read hook resolves persistent names
+  against that cache.
 - **Introspection + resolve**: `mori_view_check`, `mori_shm_name`,
   `mori_parse_id`, `mori_walk_path` (walks an index path over an open
   region; the caller’s keeper flows into the result’s chain),
@@ -329,7 +343,8 @@ fields inconsistent with mapped size). Consumer validation is total —
 corrupt input errors, never reads out of bounds: root headers vs mapped
 size (`mori_open_vector`/`mori_open_string`), the format flags word at
 every header read (`mori_flags_known` — an unknown set bit rejects as
-corrupt-or-newer), directory entries vs data region incl. the 64-byte
+corrupt-or-newer), the root MORL table locator and stream bounds
+(`mori_morl_table`), directory entries vs data region incl. the 64-byte
 alignment of `data_offset` (`mori_unwrap_element`), string blocks vs
 region (`mori_str_wrap`, O(1) on the two end offsets), spans at `Elt`.
 Preserve this split in `mori_shm_open_and_wrap` — collapsing it either
@@ -341,18 +356,21 @@ Magic in the first 4 bytes (`MORI_MAGIC_*`): MORH `0x4D4F5248` vector,
 MORL `0x4D4F524C` list, MORS `0x4D4F5253` string. Every layout opens
 with a 64-byte header; bytes \[24-31\] are reserved for embedder
 cross-process state, \[32-35\] hold the format flags word (bit 0: S4
-object bit; any other set bit rejects the region as corrupt-or-newer —
+object bit; bit 1: shared-reference table on an outermost MORL root; any
+unknown set bit rejects the region as corrupt-or-newer —
 `mori_flags_known`), \[36-39\] are reserved, \[40-47\]/\[48-55\] hold
 the optional validity section for MORH and MORL (i64 offset, i64 null
 count: {0,0} absent, {0,-1} known-NA-free, else the offset of a
 64-byte-aligned bitmap section; MORS carries its bitmap in the string
-block instead), \[56-63\] are reserved (all zeroed on every write —
-embedders may recycle regions). Tables are the canonical spec;
-`mori_nested_write` / `morh_write` / `mors_write` (with
-`mori_attrs_write` or `mori_serialize_into` for attrs and fallbacks) are
-the implementations. Attributes are serialized R objects (pairlist on R
-\< 4.6, named list otherwise) unless the embedder attrs hooks supply
-another encoding; `mori_restore_attrs` reapplies them on the consumer.
+block instead), and \[56-63\] hold the outermost MORL root’s table
+locator (reserved zero for MORH, MORS and nested MORL). Reserved bytes
+are zeroed on every write — embedders may recycle regions. Tables are
+the canonical spec; `mori_nested_write` / `morh_write` / `mors_write`
+(with `mori_attrs_write` or `mori_serialize_into` for attrs and
+fallbacks) are the implementations. Attributes are serialized R objects
+(pairlist on R \< 4.6, named list otherwise) unless the embedder attrs
+hooks supply another encoding; `mori_restore_attrs` reapplies them on
+the consumer.
 
 **MORH — atomic vector.** Data at byte 64 (64-byte aligned for SIMD);
 trailing attrs after the data.
@@ -382,13 +400,13 @@ regions.
 | 8 | 8 | attrs_offset (int64) |
 | 16 | 8 | attrs_size (int64) |
 | 24 | 8 | reserved (zero) — embedder cross-process state |
-| 32 | 4 | flags (bit 0: S4 object bit) |
+| 32 | 4 | flags (bit 0: S4 object bit; bit 1: root shared-reference table) |
 | 36 | 4 | reserved (zero) |
 | 40 | 8 | validity table offset (0 = absent / known-NA-free) |
 | 48 | 8 | total null count across leaves (0 or -1 when offset is 0) |
-| 56 | 8 | reserved (zero) |
+| 56 | 8 | root table record offset (0 = absent; zero in nested MORL) |
 | 64 | 32×n | element directory |
-| varies |  | element data (each 64-byte aligned), then serialized attributes, then the optional validity tail (foreign writes) |
+| varies |  | element data (each 64-byte aligned), then serialized attributes, the optional validity tail (foreign writes), and the optional root table |
 
 Directory entry (32 bytes):
 `data_offset(8, 64-byte aligned — enforced at read) + data_size(8) + sexptype(4) + attrs_size(4) + length(8)`.
@@ -412,6 +430,17 @@ leaf (1 = present, spent only where NAs are present), then an n-entry
 table of {i64 offset, i64 null count} pairs the header’s validity words
 point at; a VECSXP/STRSXP leaf’s pair is {0,0} (the nested header /
 string block carries its own).
+
+A present root table record is
+`{i64 stream_size, byte stream[stream_size]}`, 64-byte aligned at or
+past the directory end, with a positive stream size and the complete
+record inside the mapped region; `mori_morl_table` validates those
+bounds at root open. The stream is one hook-free native binary version-3
+serialization of a `VECSXP` containing the distinct referenced objects
+in persistent-index order. Nested MORLs clear the table flag and locator
+and inherit the root’s read context. Old readers reject the new flag
+through `mori_flags_known`; no-table regions retain the previous byte
+layout.
 
 **MORS — ALTSTRING.** Header + string block + optional trailing attrs.
 
@@ -443,7 +472,7 @@ have no \[40-55\] section.
 
 ## Internal State and Lifetime
 
-SHM lifetime is automatic via chained extptr finalizers. Three interned
+SHM lifetime is automatic via chained extptr finalizers. Four interned
 tags (C globals in altrep.c):
 
 - **`mori_shm_tag`** — SHM mapping extptr (both sides). Addr
@@ -458,6 +487,11 @@ tags (C globals in altrep.c):
   `TYPEOF(x)`: `VECSXP → mori_list_view *`, `STRSXP → mori_str *`, else
   `mori_vec *`. `index` field: -1 standalone/root, \>= 0 element.
   Finalizer `mori_owned_finalizer`: release hook once, then `free`.
+- **`mori_root_tag`** — a table-bearing root’s per-wrap context. Addr
+  `mori_root_ctx *`; its protected two-element `VECSXP` holds the
+  original region keeper and, once decoded, the reference table.
+  Finalizer `mori_root_finalizer` frees only the C context; ordinary GC
+  tracing owns the holder.
 
 **Release hook**: every owned struct embeds `mori_owned` (`release` +
 `release_arg`) as its first member, so the finalizer recovers it from
@@ -495,6 +529,14 @@ form for sub-objects).
   cached (stale-but-valid pages instead of “not found”) — this softens
   [`prune_shared()`](https://mori.r-lib.org/dev/reference/prune_shared.md)
   finality until eviction.
+- **Reference table**: a table-bearing root inserts `mori_root_tag`
+  between the SHM keeper and root view; `mori_keeper_next` follows
+  holder slot 0, so identifier and mapping walks see the original chain.
+  Nested lists and leaves inherit the context. Plain vectors, strings
+  and nested-list access do not decode it; the first persistent name in
+  a serialized leaf or attribute blob decodes the table once per wrap.
+  Separate wraps have independent identities, and a failed decode
+  poisons only its own wrap.
 - **Lifetime**: leaves pin the root SHM through the chain (leaf → views
   → shm → host); every `R_MakeExternalPtr` retains its `prot`, so the
   chain survives GC of enclosing ALTLISTs. `mori_format_chain` is the
@@ -508,22 +550,23 @@ vendored from mizu and the region layer (`src/shm.c`,
 generated, never edited here; the bullets describe the vendored content.
 
 - **src/mori.h** — types (`mori_shm` incl. creator `pid`, `mori_buf`,
-  `mori_owned`, `mori_vec`, `mori_list_view`, `mori_str_geom`, the
-  `mori_layout_plan` attrs-size recording), the retained C-level
-  declarations (`mori_layout_write_plan`, wrap constructors,
-  `mori_resolve_id`, `mori_walk_path`, hook typedefs — the setters are
-  stripped), constants (`MORI_MAGIC_*`, `MORI_HEADER_SIZE`,
-  `MORI_TAG_*`, grammar bounds, `MORI_PREFIX_LITERAL`, `MORI_CACHE_MAX`,
+  `mori_owned`, `mori_vec`, `mori_list_view`, `mori_root_ctx`,
+  `mori_str_geom`, the `mori_layout_plan` attribute sizes, shared
+  references and table geometry), the retained C-level declarations
+  (`mori_layout_write_plan`, wrap constructors, `mori_resolve_id`,
+  `mori_walk_path`, hook typedefs — the setters are stripped), constants
+  (`MORI_MAGIC_*`, `MORI_HEADER_SIZE`, `MORI_TAG_*`, grammar bounds,
+  `MORI_PREFIX_LITERAL`, `MORI_CACHE_MAX`,
   `MORI_FLAGS_OFF`/`MORI_FLAG_S4`, `MORI_ELEM_S4`, `MORI_TYPE_INT64`),
   `MORI_ALIGN64`, `mori_sizeof_elt`, `mori_flags_known`,
   `mori_str_geometry`/`mori_str_valid` (wrapping the region header’s
   `mori_mors_geometry`).
 - **src/mori_region.h** — assembled from carved libmizu sections:
   status/error enums, region magics + header layout constants
-  (incl. `MORI_HDR_FLAGS_OFF`/`MORI_HDR_FLAG_S4`,
-  `MORI_HDR_VALID_OFF`/`MORI_HDR_VALID_COUNT`), wire type tags
-  (`mori_type_e`, `MORI_TYPE_INT64`) and NA sentinels, binding-tier
-  constants (`MORI_ZC_FLOOR`, `MORI_OPEN_CACHE_MAX`,
+  (incl. `MORI_HDR_FLAGS_OFF`/`MORI_HDR_FLAG_S4`/`MORI_HDR_FLAG_MORL_TABLE`,
+  `MORI_HDR_VALID_OFF`/`MORI_HDR_VALID_COUNT`, `MORI_MORL_TABLE_OFF`),
+  wire type tags (`mori_type_e`, `MORI_TYPE_INT64`) and NA sentinels,
+  binding-tier constants (`MORI_ZC_FLOOR`, `MORI_OPEN_CACHE_MAX`,
   `MORI_INTEROP_MAGIC`, the language/capability registries), the
   `mori_shm` struct + the region ext-tier decls (stack/heap create/open,
   close, host release, reap — the public handle API is not vendored;
@@ -533,7 +576,8 @@ generated, never edited here; the bullets describe the vendored content.
   the bounds-checked MIZL directory-entry reader `mori_morl_elem` with
   its `mori_morl_entry` struct and `mori_ext_morl_ent` /
   `mori_ext_morl_tag_ok` / `mori_ext_valid_ok` / `mori_ext_flags_known`
-  / `mori_type_elt_size` chain — `MORI_EXT_INLINE` static inlines over
+  / `mori_type_elt_size` chain, plus the root-table validator
+  `mori_morl_table` — `MORI_EXT_INLINE` static inlines over
   `MORI_REGION_ALIGN64` arithmetic).
 - **src/shm.c** — platform SHM create/open/close (stack/heap ext tier;
   the public handle API is stripped at vendoring) + finalizers.
@@ -546,9 +590,15 @@ generated, never edited here; the bullets describe the vendored content.
   is the single unlink seam. Errors: `mori_err_classify` maps native
   errno/GetLastError → `MORI_E*` **before** any close/unlink clobbers
   it; `mori_err_describe` → summary + remediation hint.
-- **src/serialize.c** — `mori_serialize_count` / `mori_serialize_into` /
-  `mori_unserialize_from`: fallback MORL entries (`sexptype == 0`) and
-  (unless the attrs hooks take them) attributes.
+- **src/serialize.c** — `mori_serialize_count` /
+  `mori_serialize_count_shared` / `mori_serialize_into` /
+  `mori_serialize_into_shared` / `mori_unserialize_from` /
+  `mori_unserialize_shared`: fallback MORL entries (`sexptype == 0`) and
+  (unless the attrs hooks take them) attributes. The shared forms assign
+  and consume persistent indices, `mori_shared_ref_seal` finalizes the
+  table objects, and `mori_shared_read_name` resolves names through the
+  root’s lazy table cache. The plan-less count retains the cross-span
+  decline detector as a fallback.
 - **src/altrep.c** — everything else: ALTREP classes, `mori_create`,
   layout dispatchers + size/write pairs (incl. the foreign staging mode:
   validity sections, `*_GET_REGION` copies of admitted ALTREP atomics,

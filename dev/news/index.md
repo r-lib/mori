@@ -2,6 +2,10 @@
 
 ## mori (development version)
 
+- [`share()`](https://mori.r-lib.org/dev/reference/share.md) now
+  preserves the identity of shared reference objects in nested lists
+  while keeping them zero-copy.
+
 ## mori 0.3.0
 
 CRAN release: 2026-12-15
