@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: 481f6bf5e023c743537c6a7863fb43368dece05f (commit 481f6bf5e023c743537c6a7863fb43368dece05f, 2026-12-14T13:43:25Z)
+   Ref: 188071900ceabd64b85f76dbb89026755944f180 (commit 188071900ceabd64b85f76dbb89026755944f180, 2026-12-26T19:51:58Z)
 
    The shared-memory region layer of mori, vendored from libmizu: region
    create/map/unlink over POSIX shm / Win32 file mappings, plus the region
@@ -161,17 +161,20 @@ MORI_STATIC_ASSERT(
 
 /** Region magics (first 4 bytes): atomic vector, string vector, list tree.
    Every layout opens with a 64-byte header; bytes [24-63] were reserved
-   (written zero). The zc protocol owns [24-31], and the two words below are now
-   assigned: the format flags word and the validity section.
+   (written zero). The zc protocol owns [24-31]; the format flags, validity
+   section and root MORL table locator own the assigned words below.
 
    Header bytes [32-35] are the format flags word. Bit 0 is the S4 object bit,
-   which the layouts otherwise cannot carry; every other bit is reserved zero.
-   This is a format word, not a negotiation word: a reader rejects a set bit it
-   does not know as a corrupt or newer region (the identity word's reserved bits
-   are the opposite: ignored). */
-#define MORI_HDR_FLAGS_OFF ((size_t) 32)
-#define MORI_HDR_FLAG_S4   1u
-#define MORI_HDR_FLAGS_ALL MORI_HDR_FLAG_S4
+   which the layouts otherwise cannot carry. Bit 1 marks a shared-reference
+   table on an outermost MORL root; MORH, MORS and nested MORL reject it.
+   Every other bit is reserved zero. This is a format word, not a negotiation
+   word: a reader rejects a set bit it does not know as a corrupt or newer
+   region (the identity word's reserved bits are the opposite: ignored). */
+#define MORI_HDR_FLAGS_OFF      ((size_t) 32)
+#define MORI_HDR_FLAG_S4        1u
+#define MORI_HDR_FLAG_MORL_TABLE 2u
+#define MORI_HDR_FLAGS_ALL \
+  (MORI_HDR_FLAG_S4 | MORI_HDR_FLAG_MORL_TABLE)
 
 /** Header bytes [40-47] and [48-55] are the optional validity-bitmap section of
    every MORH and MORL header (nested MORL included; MORS carries its bitmap in
@@ -193,6 +196,16 @@ MORI_STATIC_ASSERT(
 #define MORI_HDR_VALID_COUNT ((size_t) 48)
 #define MORI_VALID_ABSENT    0
 #define MORI_VALID_NA_FREE   (-1)
+
+/** Header bytes [56-63] are the outermost MORL root's shared-reference table
+   locator. Zero with the table flag clear means absent. A present table has a
+   nonzero, 64-byte-aligned record offset at or past the directory end; a
+   writer places it after every other layout section. The record is
+   { i64 stream_size, byte stream[stream_size] }, with a positive stream size.
+   The stream is opaque to the core. MORH, MORS and nested MORL require both
+   the flag and locator to be zero. */
+#define MORI_MORL_TABLE_OFF         ((size_t) 56)
+#define MORI_MORL_TABLE_PREFIX_SIZE ((size_t) 8)
 
 /** MORH (atomic vector): [4-7] i32 wire type, [8-15] i64 element count, [16-23]
    i64 attrs blob size; bare element bytes at 64, the attrs blob trailing. MORS
@@ -241,15 +254,18 @@ MORI_STATIC_ASSERT(MORI_REF_ID_MAX == 255 && MORI_REF_ID_MAX <= UINT8_MAX,
 
 MORI_STATIC_ASSERT(MORI_ZC_REFCOUNT_OFF == 24 && MORI_ZC_FLAGS_OFF == 28 &&
                    MORI_HDR_FLAGS_OFF == 32 && MORI_HDR_VALID_OFF == 40 &&
-                   MORI_HDR_VALID_COUNT == 48 &&
-                   MORI_HDR_FLAGS_ALL == 1u && MORI_VALID_ABSENT == 0 &&
+                   MORI_HDR_VALID_COUNT == 48 && MORI_MORL_TABLE_OFF == 56 &&
+                   MORI_MORL_TABLE_PREFIX_SIZE == 8 &&
+                   MORI_HDR_FLAGS_ALL == 3u && MORI_VALID_ABSENT == 0 &&
                    MORI_VALID_NA_FREE == -1,
                    "the common layout header word map is fixed");
 MORI_STATIC_ASSERT(MORI_ZC_REFCOUNT_OFF + 4 == MORI_ZC_FLAGS_OFF &&
                    MORI_ZC_FLAGS_OFF + 4 == MORI_HDR_FLAGS_OFF &&
                    MORI_HDR_FLAGS_OFF + 4 <= MORI_HDR_VALID_OFF &&
                    MORI_HDR_VALID_OFF + 8 == MORI_HDR_VALID_COUNT &&
-                   MORI_HDR_VALID_COUNT + 8 <= MORI_HEADER_SIZE,
+                   MORI_HDR_VALID_COUNT + 8 == MORI_MORL_TABLE_OFF &&
+                   MORI_MORL_TABLE_OFF + MORI_MORL_TABLE_PREFIX_SIZE ==
+                     MORI_HEADER_SIZE,
                    "the common header words fit the reserved band");
 
 #define MORI_NAME_MAX 30  /**< fits Windows worst case + NUL; Darwin PSHMNAMLEN */
@@ -577,11 +593,21 @@ MORI_EXT_INLINE size_t mori_type_elt_size(int type) {
   }
 }
 
-/** The [32-35] format flags word admits only the assigned S4 bit. */
+/** The [32-35] format flags word admits only the assigned S4 and root-table
+   bits. MORH and MORS reject the table bit; a MORL reader that wraps a nested
+   header rejects it there with mori_ext_table_absent. */
 MORI_EXT_INLINE int mori_ext_flags_known(const void *base) {
   uint32_t flags;
   memcpy(&flags, (const unsigned char *) base + MORI_HDR_FLAGS_OFF, 4);
   return (flags & ~MORI_HDR_FLAGS_ALL) == 0;
+}
+
+MORI_EXT_INLINE int mori_ext_table_absent(const void *base) {
+  uint32_t flags;
+  int64_t off;
+  memcpy(&flags, (const unsigned char *) base + MORI_HDR_FLAGS_OFF, 4);
+  memcpy(&off, (const unsigned char *) base + MORI_MORL_TABLE_OFF, 8);
+  return (flags & MORI_HDR_FLAG_MORL_TABLE) == 0 && off == 0;
 }
 
 /** The three validity-pair states: a bitmap section, a lazy sentinel scan,
@@ -804,6 +830,39 @@ MORI_EXT_INLINE int mori_ext_morl_elem_impl(const void *base, size_t size,
   return 0;
 }
 
+MORI_EXT_INLINE int mori_ext_morl_table_impl(const void *base, size_t size,
+                                            int64_t table[2]) {
+  if (size < MORI_HEADER_SIZE) return -1;
+  uint32_t magic, flags;
+  int32_t n32;
+  int64_t off;
+  memcpy(&magic, base, 4);
+  memcpy(&n32, (const unsigned char *) base + MORI_MORL_COUNT_OFF, 4);
+  memcpy(&flags, (const unsigned char *) base + MORI_HDR_FLAGS_OFF, 4);
+  memcpy(&off, (const unsigned char *) base + MORI_MORL_TABLE_OFF, 8);
+  if (magic != MORI_MAGIC_LIST || n32 < 0 || !mori_ext_flags_known(base) ||
+      ((flags & MORI_HDR_FLAG_MORL_TABLE) != 0) != (off != 0))
+    return -1;
+  int64_t stream = 0;
+  if (off != 0) {
+    if (off < 0 || (off & 63) != 0 ||
+        (uint64_t) off < MORI_MORL_ENTRY_OFF((uint32_t) n32) ||
+        (uint64_t) off > (uint64_t) size ||
+        (uint64_t) size - (uint64_t) off < MORI_MORL_TABLE_PREFIX_SIZE)
+      return -1;
+    memcpy(&stream, (const unsigned char *) base + off, 8);
+    if (stream <= 0 ||
+        off > INT64_MAX - (int64_t) MORI_MORL_TABLE_PREFIX_SIZE ||
+        stream > INT64_MAX - off - (int64_t) MORI_MORL_TABLE_PREFIX_SIZE ||
+        (uint64_t) stream >
+          (uint64_t) size - (uint64_t) off - MORI_MORL_TABLE_PREFIX_SIZE)
+      return -1;
+  }
+  table[0] = off;
+  table[1] = stream;
+  return 0;
+}
+
 MORI_EXT_INLINE uint64_t mori_ext_na_build_impl(int type, uint8_t *bitmap,
                                                const void *src, uint64_t n,
                                                uint64_t bit_off) {
@@ -880,6 +939,17 @@ MORI_EXT_INLINE uint64_t mori_na_build(int type, uint8_t *bitmap,
                                      const void *src, uint64_t n,
                                      uint64_t bit_off) {
   return mori_ext_na_build_impl(type, bitmap, src, n, bit_off);
+}
+
+/** The shared-reference table of an outermost MORL root, which
+   mori_morl_check and mori_morl_elem neither read nor reject. table
+   receives {0, 0} when absent, else the record offset and the positive
+   opaque-stream size: the flag and locator agree, the record is 64-byte
+   aligned at or past the directory, and its prefix and stream fit the
+   region. 0 on success, -1 on any rejection. */
+MORI_EXT_INLINE int mori_morl_table(const void *base, size_t size,
+                                   int64_t table[2]) {
+  return mori_ext_morl_table_impl(base, size, table);
 }
 
 /** One bounds-checked MORL directory entry (index i), with its

@@ -8,6 +8,7 @@ mizu_shm_reap()	prune_shared()
 mizu_shm_name	mori_shm_region_name
 an mizu_	a mori_
 MIZU_PYMIZU_	MORI_PYMIZU_
+MIZU_HDR_FLAG_MIZL_TABLE	MORI_HDR_FLAG_MORL_TABLE
 MIZU_ALIGN64	MORI_REGION_ALIGN64
 mizu_ext.h	mori_region.h
 mizu.h	mori_region.h

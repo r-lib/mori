@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: 237f20f92995dccf9a7fb8e416844a014ec3e1d8 (commit 237f20f92995dccf9a7fb8e416844a014ec3e1d8, 2026-12-14T13:58:02Z)
+   Ref: fc196e99af6a7a38007107abe5509d4db5ed1f38 (commit fc196e99af6a7a38007107abe5509d4db5ed1f38, 2026-12-26T20:43:17Z)
    Source: the mizu view layer's header. */
 
 #ifndef MORI_H
@@ -31,6 +31,7 @@ _Static_assert(MORI_FORMAT_BUFLEN <= MORI_IDENTIFIER_MAX,
 #define MORI_TAG_SHM   "mori_shm"
 #define MORI_TAG_HOST  "mori_host"
 #define MORI_TAG_OWNED "mori_owned"
+#define MORI_TAG_ROOT  "mori_root"
 
 /* Region header flags word at byte offset 32 of the 64-byte header —
    bytes [24-31] remain embedder cross-process state, [40-55] are the
@@ -76,9 +77,18 @@ typedef struct mori_buf_s {
    list is never fully detached before the whole view tree is finalized. */
 typedef void (*mori_release_fn)(void *);
 
+typedef struct mori_root_ctx_s {
+  const unsigned char *stream;
+  size_t size;
+  int state;
+  size_t decodes;
+  SEXP holder;
+} mori_root_ctx;
+
 typedef struct mori_owned_s {
   mori_release_fn release;
   void *release_arg;
+  mori_root_ctx *root_ctx;
 } mori_owned;
 
 typedef struct mori_vec_s {
@@ -103,9 +113,27 @@ _Static_assert(offsetof(mori_vec, owned) == 0 &&
 // serialize.c -----------------------------------------------------------------
 
 size_t mori_serialize_count(SEXP object);
+typedef struct {
+  SEXP key;
+  size_t index;
+} mori_shared_ref_entry;
+typedef struct {
+  mori_shared_ref_entry *entries;
+  size_t cap, used, span, count_calls, write_calls;
+  SEXP root;
+  int reject, table;
+} mori_shared_refs;
+size_t mori_serialize_count_shared(SEXP object,
+                                        mori_shared_refs *refs);
+SEXP mori_shared_ref_seal(mori_shared_refs *refs);
 size_t mori_serialize_into(unsigned char *dst, size_t capacity,
                                 SEXP object);
+size_t mori_serialize_into_shared(unsigned char *dst, size_t capacity,
+                                       SEXP object, mori_shared_refs *refs);
 SEXP mori_unserialize_from(unsigned char *src, size_t size);
+SEXP mori_unserialize_shared(unsigned char *src, size_t size,
+                                  mori_root_ctx *root_ctx);
+SEXP mori_shared_read_name(SEXP name, mori_root_ctx *root_ctx);
 
 #ifdef MORI_TEST_HOOKS
 #define MORI_TEST_VIEW_SHORT_SERIALIZE 1
@@ -196,14 +224,16 @@ SEXP mori_list_wrap(unsigned char *base, int64_t region_size, int32_t index,
 /* The one attrs-blob restore: returns the possibly-converted result — the
    embedder read hook may substitute the value (a landing conversion), so
    callers reassign. */
-SEXP mori_restore_attrs(SEXP result, unsigned char *buf, size_t size);
+SEXP mori_restore_attrs(SEXP result, unsigned char *buf, size_t size,
+                             mori_root_ctx *root_ctx);
 
 /* The wrap tail every region root wrap shares: restore the header's attrs
    blob when present (the restore PROTECTs — the result may be a
    substituted value), the S4 flag applied last in both branches. Returns
    the possibly-converted view. */
 SEXP mori_restore_tail(SEXP view, unsigned char *blob, size_t attrs_size,
-                            const unsigned char *base);
+                            const unsigned char *base,
+                            mori_root_ctx *root_ctx);
 
 /* Layout oracle and writer for embedder-managed regions: the size pass
    walks the tree and returns 0 for anything the layout writer must not
@@ -225,7 +255,19 @@ typedef struct {
 typedef struct {
   mori_attr_size *v;
   size_t n, cap, at;
+  SEXP root;
+  mori_shared_refs refs;
+  size_t table_offset, table_size;
 } mori_layout_plan;
+
+static inline void mori_layout_plan_reset(mori_layout_plan *plan) {
+  SEXP root = plan->root != NULL ? plan->root : R_NilValue;
+  *plan = (mori_layout_plan) {
+    .root = root,
+    .refs = { .root = root, .table = root != R_NilValue }
+  };
+  if (root != R_NilValue) SET_VECTOR_ELT(root, 0, R_NilValue);
+}
 /* Attribute sizes recorded in pre-order by the size pass and consumed by
    the write pass. Storage uses R_alloc(), tying the plan to the calling
    R frame; the write checks both per-blob counts and full consumption. */
@@ -259,6 +301,7 @@ mori_shm *mori_chain_shm(SEXP x);
    chain, whatever it is (a region wrap, a parent view's record, an
    embedder's own handle). Borrowed; R_NilValue when x is not a view. */
 SEXP mori_keeper(SEXP x);
+SEXP mori_keeper_next(SEXP hop);
 /* The terminal directory entry of a path over an open region, and the MORL
    base containing it: every hop re-validated (a VEC entry with attrs_size 0,
    each span bounding the next read — a tag-33 hop fails the VEC check, so a

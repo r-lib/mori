@@ -1,5 +1,7 @@
 # mori (development version)
 
+* `share()` now preserves the identity of shared reference objects in nested lists while keeping them zero-copy.
+
 # mori 0.3.0
 
 ## Breaking changes

@@ -172,7 +172,7 @@ mori_coverage_exclusions <- function(pkg = ".") {
       n = 2L
     ),
     rel(altrep, "layout plan is too large", 0L, 0L, n = 2L),
-    rel(altrep, "if \\(ok != NULL\\) \\*ok = 0;$", 0L, 1L, n = 7L),
+    rel(altrep, "if \\(ok != NULL\\) \\*ok = 0;$", 0L, 1L, n = 9L),
     rel(altrep, "!mori_size_add\\(str_bytes", 1L, 1L),
     rel(
       altrep,
@@ -182,7 +182,7 @@ mori_coverage_exclusions <- function(pkg = ".") {
     ),
     rel(
       altrep,
-      "!mori_size_add\\(total, mori_attrs_size\\(x, attrs, plan\\), &total\\)\\) \\{$",
+      "!mori_size_add\\(total, mori_attrs_size\\(x, attrs, NULL, NULL, plan\\), &total\\)\\) \\{$",
       1L,
       2L
     ),
@@ -202,7 +202,7 @@ mori_coverage_exclusions <- function(pkg = ".") {
 
     # The two-pass write invariant: a count/write pair never disagrees on
     # well-formed input.
-    rel(altrep, "layout write disagrees with its size pass", 0L, 0L, n = 3L),
+    rel(altrep, "layout write disagrees with its size pass", 0L, 0L, n = 6L),
     rel(altrep, "attribute blob write disagrees", 0L, 0L),
 
     # Defensive arms: broken internal state only (NULL chain links,
