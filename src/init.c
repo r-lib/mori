@@ -23,6 +23,7 @@ static SEXP cache_wraps;
 void R_init_mori(DllInfo *dll) {
   R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
+  R_forceSymbols(dll, TRUE);
   cache_wraps = Rf_allocVector(VECSXP, MORI_CACHE_MAX);
   R_PreserveObject(cache_wraps);
   mori_altrep_init(dll, cache_wraps);
