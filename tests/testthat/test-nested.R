@@ -290,13 +290,53 @@ test_that("an over-deep view nested in a new share crosses by value", {
   expect_identical(z$v, 1:5)
 })
 
+test_that("a share keeps the shared elements it refers to", {
+  x <- local({
+    v <- share(1:100)
+    d <- share(data.frame(a = 1:3, b = letters[1:3]))
+    share(list(v = v, d = d))
+  })
+  gc()
+  y <- map_shared(shared_name(x))
+  expect_identical(y$v[], 1:100)
+  expect_identical(y$d$a[], 1:3)
+  expect_identical(y$d$b, letters[1:3])
+})
+
+test_that("a share keeps the shared objects held in attributes and closures", {
+  x <- local({
+    v <- share(1:100)
+    f <- function() v
+    share(list(a = structure(1:3, ref = v), f = f, pad = 1:10))
+  })
+  gc()
+  expect_identical(attr(x$a, "ref")[], 1:100)
+  expect_identical(x$f()[], 1:100)
+})
+
+test_that("a referenced region is released with the share referring to it", {
+  x <- local({
+    v <- share(1:100)
+    list(share(list(v = v)), shared_name(v))
+  })
+  nm <- x[[2L]]
+  rm(x)
+  for (i in 1:3) {
+    gc()
+  }
+  expect_error(map_shared(nm), "shared memory region not found")
+})
+
 test_that("a remote leaf to an unlinked region errors on access", {
   x <- local({
     v <- share(1:100)
     share(list(v = v))
   })
-  gc()
   y <- map_shared(shared_name(x))
+  rm(x)
+  for (i in 1:3) {
+    gc()
+  }
   expect_error(y$v, "referenced region not found")
 })
 

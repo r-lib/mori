@@ -63,7 +63,7 @@
 
 set -euo pipefail
 
-MIZU_PIN="fc196e99af6a7a38007107abe5509d4db5ed1f38"    # mizu: Preserve shared references in large list trees (#83)
+MIZU_PIN="77cd87fe32f0f6f1329efb77123e26381fef1d7b"    # mizu: Retain views referenced by a created view (#86)
 LIBMIZU_PIN="188071900ceabd64b85f76dbb89026755944f180" # libmizu: Preserve shared references in MIZL layouts (#55)
 MIZU_REPO="${MIZU_REPO:-https://github.com/shikokuchuo/mizu}"
 LIBMIZU_REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"

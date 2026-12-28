@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: fc196e99af6a7a38007107abe5509d4db5ed1f38 (commit fc196e99af6a7a38007107abe5509d4db5ed1f38, 2026-12-26T20:43:17Z)
+   Ref: 77cd87fe32f0f6f1329efb77123e26381fef1d7b (commit 77cd87fe32f0f6f1329efb77123e26381fef1d7b, 2026-12-28T12:10:12Z)
    Source: mizu src/view.c — the ALTREP view layer of mori. */
 
 #include <limits.h>
@@ -35,6 +35,19 @@ static mori_resolve_hook_fn mori_resolve_hook;
 
 static mori_open_hook_fn mori_open_hook;
 
+
+/* VECSXP(1) armed for the write pass of mori_create: the keepers of the
+   views emitted by reference, which the new producer must retain */
+static SEXP mori_owners;
+
+static void mori_emit(SEXP view) {
+  if (mori_emit_hook != NULL) mori_emit_hook(view);
+  if (mori_owners == NULL) return;
+  SEXP keeper = R_altrep_data1(view);
+  SEXP head = VECTOR_ELT(mori_owners, 0);
+  if (head != R_NilValue && CAR(head) == keeper) return;
+  SET_VECTOR_ELT(mori_owners, 0, Rf_cons(keeper, head));
+}
 
 static mori_attrs_size_fn mori_attrs_size_hook;
 static mori_attrs_write_fn mori_attrs_write_hook;
@@ -1762,7 +1775,7 @@ static size_t mori_nested_write(unsigned char *base, size_t capacity,
             remote_claims = (Rbyte *) R_alloc(n, 1);
           remote_claims[i] = (Rbyte) rna_free;
         }
-        if (mori_emit_hook != NULL) mori_emit_hook(elt);
+        mori_emit(elt);
         is_remote = 1;
       } else {
         broken_ref = 1;
@@ -2307,6 +2320,8 @@ struct mori_write_ctx {
   SEXP cont;
   SEXP shm_ptr;
   SEXP result;          /* set on success; protected by the caller */
+  SEXP owners;
+  SEXP outer_owners;
   size_t total;
   mori_layout_plan *plan;
   int wrapped;
@@ -2314,6 +2329,7 @@ struct mori_write_ctx {
 
 static SEXP mori_write_run(void *data) {
   struct mori_write_ctx *c = (struct mori_write_ctx *) data;
+  mori_owners = c->owners;
   size_t used = mori_layout_write_plan((unsigned char *) c->shm->addr,
                                             c->total, c->x, 0, c->plan);
   if (used != c->total)
@@ -2322,7 +2338,10 @@ static SEXP mori_write_run(void *data) {
   if (mori_test_view_mode() == MORI_TEST_VIEW_FAIL_WRITE)
     Rf_error("mizu test: post-checkout unwind");
 #endif
+  mori_owners = c->outer_owners;
   c->result = mori_make_result(c->shm, &c->shm_ptr, &c->wrapped);
+  R_SetExternalPtrProtected(R_ExternalPtrProtected(c->shm_ptr),
+                            VECTOR_ELT(c->owners, 0));
   /* the result crosses in the ctx (the caller protects it on arrival —
      nothing allocates in between), never the unwind channel or a container
      slot: an R_UnwindProtect return value arrives shared (NAMED) and a
@@ -2335,6 +2354,7 @@ static SEXP mori_write_run(void *data) {
 static void mori_write_cleanup(void *data, Rboolean jump) {
   if (!jump) return;
   struct mori_write_ctx *c = (struct mori_write_ctx *) data;
+  mori_owners = c->outer_owners;
   if (c->wrapped) {
     SEXP host_ptr = R_ExternalPtrProtected(c->shm_ptr);
     mori_shm_finalizer(c->shm_ptr);
@@ -2370,12 +2390,17 @@ SEXP mori_create(SEXP x) {
   mori_test_view_created(shm);
 #endif
 
+  SEXP owners = PROTECT(Rf_allocVector(VECSXP, 1));
   SEXP cont = PROTECT(R_MakeUnwindCont());
-  struct mori_write_ctx ctx = { shm, x, cont, R_NilValue, R_NilValue, total, &plan, 0 };
+  struct mori_write_ctx ctx = {
+    .shm = shm, .x = x, .cont = cont, .shm_ptr = R_NilValue,
+    .result = R_NilValue, .owners = owners, .outer_owners = mori_owners,
+    .total = total, .plan = &plan
+  };
   R_UnwindProtect(mori_write_run, &ctx,
                   mori_write_cleanup, &ctx, cont);
   SEXP result = PROTECT(ctx.result);
-  UNPROTECT(3);
+  UNPROTECT(4);
   if (ctx.wrapped) R_ReleaseObject(ctx.shm_ptr);
   return result;
 }
@@ -2587,7 +2612,7 @@ static SEXP mori_vec_Serialized_state(SEXP x) {
   char buf[MORI_FORMAT_BUFLEN];
   if (mori_format_chain(R_ExternalPtrProtected(data1), v->index,
                         buf, sizeof(buf)) == 0) {
-    if (mori_emit_hook != NULL) mori_emit_hook(x);
+    mori_emit(x);
     return Rf_mkString(buf);
   }
 
@@ -2621,7 +2646,7 @@ static SEXP mori_string_Serialized_state(SEXP x) {
   char buf[MORI_FORMAT_BUFLEN];
   if (mori_format_chain(R_ExternalPtrProtected(data1), s->index,
                         buf, sizeof(buf)) == 0) {
-    if (mori_emit_hook != NULL) mori_emit_hook(x);
+    mori_emit(x);
     return Rf_mkString(buf);
   }
 
@@ -2645,7 +2670,7 @@ static SEXP mori_list_Serialized_state(SEXP x) {
   char buf[MORI_FORMAT_BUFLEN];
   if (mori_format_chain(R_ExternalPtrProtected(data1), view->index,
                         buf, sizeof(buf)) == 0) {
-    if (mori_emit_hook != NULL) mori_emit_hook(x);
+    mori_emit(x);
     return Rf_mkString(buf);
   }
 
