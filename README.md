@@ -79,12 +79,12 @@ boot_mean <- \(i, data) colMeans(data[sample(nrow(data), replace = TRUE), ])
 # Without mori — each daemon deserializes a full copy
 mirai_map(1:8, boot_mean, .args = list(data = df))[] |> system.time()
 #>    user  system elapsed 
-#>   0.613  11.691   8.504
+#>   0.374   4.238   7.502
 
 # With mori — each daemon maps the same shared memory
 mirai_map(1:8, boot_mean, .args = list(data = shared_df))[] |> system.time()
 #>    user  system elapsed 
-#>   0.001   0.002   4.389
+#>   0.001   0.001   3.986
 
 daemons(0)
 ```
@@ -103,7 +103,7 @@ between processes without serialization:
 x <- share(rnorm(1e6))
 
 shared_name(x)
-#> [1] "/mori_615b_f436100d"
+#> [1] "/mori_b98b_4c12565d"
 ```
 
 ``` r
@@ -166,22 +166,26 @@ strings load on demand, one element at a time.
 ``` r
 df <- share(as.data.frame(matrix(rnorm(1e7), ncol = 100)))
 shared_name(df)        # one region for all 100 columns
-#> [1] "/mori_615b_f436100f"
+#> [1] "/mori_b98b_4c12565f"
 shared_name(df[[50]])  # sub-path into the same region
-#> [1] "/mori_615b_f436100f[50]"
+#> [1] "/mori_b98b_4c12565f[50]"
 ```
 
 ### Lifetime
 
-R’s garbage collector manages the shared memory. A region stays alive
-while R holds a reference to any object backed by it. The reference can
-be the original from `share()`, or a column or sub-list extracted from
-it. This reference can be in the original or another process. When no
-references remain, or when the session exits cleanly, R frees the shared
-memory automatically.
+R’s garbage collector manages the shared memory. The process that calls
+`share()` owns the region’s name. The name stays available while that
+process holds the object returned by `share()` or a column or sub-list
+extracted from it. A shared object also keeps the regions it references
+available by name. When these references are gone, or when the process
+exits cleanly, R frees the shared memory automatically.
 
-**Important:** Make sure that R does not garbage-collect the return
-value of `share()` before a consumer maps its shared memory.
+You can still read an object opened by name with `map_shared()` or
+`unserialize()` after the creating process releases its references. That
+object does not keep the name available for other processes.
+
+**Important:** Keep the object returned by `share()` in the creating
+process until every consumer has mapped it.
 
 If a process dies before cleanup runs (a crash, `SIGKILL`, or the OOM
 killer), its region can be left behind. `prune_shared()` reclaims these
@@ -224,7 +228,7 @@ mizu_collect(t)
 m <- mizu_map(p, shared_df, \(col) mean(col), .template = numeric(1))
 mizu_collect(m)
 #>            V1            V2            V3            V4            V5 
-#>  0.0007697908 -0.0007094785 -0.0007802216  0.0003363780 -0.0003906289
+#>  0.0003364681 -0.0001882625 -0.0002025352  0.0002281523 -0.0000643697
 
 mizu_pool_stop(p)
 ```
@@ -239,9 +243,8 @@ mori remains the right choice when:
 
 - You have a parallel stack already. A mori shared object works for any
   `serialize()` pathway — mirai, parallel, callr, future.
-- Data must outlive a pool. A mori region is named and lives until
-  R’s garbage collector frees the last reference. Any process on the
-  machine can map it by name.
+- Data must outlive a pool. While the creating process holds a shared
+  object, any process on the machine can map its region by name.
 
 –
 

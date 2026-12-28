@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: fc196e99af6a7a38007107abe5509d4db5ed1f38 (commit fc196e99af6a7a38007107abe5509d4db5ed1f38, 2026-12-26T20:43:17Z)
+   Ref: 77cd87fe32f0f6f1329efb77123e26381fef1d7b (commit 77cd87fe32f0f6f1329efb77123e26381fef1d7b, 2026-12-28T12:10:12Z)
    Source: the mizu view layer's header. */
 
 #ifndef MORI_H
