@@ -537,6 +537,12 @@ form for sub-objects).
   a serialized leaf or attribute blob decodes the table once per wrap.
   Separate wraps have independent identities, and a failed decode
   poisons only its own wrap.
+- **Emitted references**: a view emitted by reference into a region that
+  `mori_create` is writing (a remote leaf, or an identifier from a
+  `Serialized_state` method) has its data1 keeper retained by the new
+  host extptr’s protected slot (`mori_emit`), so the referenced name
+  lives as long as the referring share. A view obtained by name,
+  including a remote leaf read back, does not own its region’s name.
 - **Lifetime**: leaves pin the root SHM through the chain (leaf → views
   → shm → host); every `R_MakeExternalPtr` retains its `prot`, so the
   chain survives GC of enclosing ALTLISTs. `mori_format_chain` is the

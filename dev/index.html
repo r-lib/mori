@@ -118,12 +118,12 @@
 <span><span class="co"># Without mori — each daemon deserializes a full copy</span></span>
 <span><span class="fu"><a href="https://mirai.r-lib.org/reference/mirai_map.html" class="external-link">mirai_map</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">8</span>, <span class="va">boot_mean</span>, .args <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>data <span class="op">=</span> <span class="va">df</span><span class="op">)</span><span class="op">)</span><span class="op">[</span><span class="op">]</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/base/system.time.html" class="external-link">system.time</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="co">#&gt;    user  system elapsed </span></span>
-<span><span class="co">#&gt;   0.613  11.691   8.504</span></span>
+<span><span class="co">#&gt;   0.374   4.238   7.502</span></span>
 <span></span>
 <span><span class="co"># With mori — each daemon maps the same shared memory</span></span>
 <span><span class="fu"><a href="https://mirai.r-lib.org/reference/mirai_map.html" class="external-link">mirai_map</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">8</span>, <span class="va">boot_mean</span>, .args <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>data <span class="op">=</span> <span class="va">shared_df</span><span class="op">)</span><span class="op">)</span><span class="op">[</span><span class="op">]</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/base/system.time.html" class="external-link">system.time</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="co">#&gt;    user  system elapsed </span></span>
-<span><span class="co">#&gt;   0.001   0.002   4.389</span></span>
+<span><span class="co">#&gt;   0.001   0.001   3.986</span></span>
 <span></span>
 <span><span class="fu"><a href="https://mirai.r-lib.org/reference/daemons.html" class="external-link">daemons</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span></span></code></pre></div>
 </div>
@@ -139,7 +139,7 @@
 <code class="sourceCode R"><span><span class="va">x</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/share.html">share</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">1e6</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu"><a href="reference/shared_name.html">shared_name</a></span><span class="op">(</span><span class="va">x</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] "/mori_615b_f436100d"</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] "/mori_b98b_4c12565d"</span></span></code></pre></div>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># Another process can map the region by name</span></span>
 <span><span class="va">y</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/map_shared.html">map_shared</a></span><span class="op">(</span><span class="fu"><a href="reference/shared_name.html">shared_name</a></span><span class="op">(</span><span class="va">x</span><span class="op">)</span><span class="op">)</span></span>
@@ -184,15 +184,16 @@
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">df</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/share.html">share</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/matrix.html" class="external-link">matrix</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">1e7</span><span class="op">)</span>, ncol <span class="op">=</span> <span class="fl">100</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="reference/shared_name.html">shared_name</a></span><span class="op">(</span><span class="va">df</span><span class="op">)</span>        <span class="co"># one region for all 100 columns</span></span>
-<span><span class="co">#&gt; [1] "/mori_615b_f436100f"</span></span>
+<span><span class="co">#&gt; [1] "/mori_b98b_4c12565f"</span></span>
 <span><span class="fu"><a href="reference/shared_name.html">shared_name</a></span><span class="op">(</span><span class="va">df</span><span class="op">[[</span><span class="fl">50</span><span class="op">]</span><span class="op">]</span><span class="op">)</span>  <span class="co"># sub-path into the same region</span></span>
-<span><span class="co">#&gt; [1] "/mori_615b_f436100f[50]"</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] "/mori_b98b_4c12565f[50]"</span></span></code></pre></div>
 </div>
 <div class="section level3">
 <h3 id="lifetime">Lifetime<a class="anchor" aria-label="anchor" href="#lifetime"></a>
 </h3>
-<p>R’s garbage collector manages the shared memory. A region stays alive while R holds a reference to any object backed by it. The reference can be the original from <code><a href="reference/share.html">share()</a></code>, or a column or sub-list extracted from it. This reference can be in the original or another process. When no references remain, or when the session exits cleanly, R frees the shared memory automatically.</p>
-<p><strong>Important:</strong> Make sure that R does not garbage-collect the return value of <code><a href="reference/share.html">share()</a></code> before a consumer maps its shared memory.</p>
+<p>R’s garbage collector manages the shared memory. The process that calls <code><a href="reference/share.html">share()</a></code> owns the region’s name. The name stays available while that process holds the object returned by <code><a href="reference/share.html">share()</a></code> or a column or sub-list extracted from it. A shared object also keeps the regions it references available by name. When these references are gone, or when the process exits cleanly, R frees the shared memory automatically.</p>
+<p>You can still read an object opened by name with <code><a href="reference/map_shared.html">map_shared()</a></code> or <code><a href="https://rdrr.io/r/base/serialize.html" class="external-link">unserialize()</a></code> after the creating process releases its references. That object does not keep the name available for other processes.</p>
+<p><strong>Important:</strong> Keep the object returned by <code><a href="reference/share.html">share()</a></code> in the creating process until every consumer has mapped it.</p>
 <p>If a process dies before cleanup runs (a crash, <code>SIGKILL</code>, or the OOM killer), its region can be left behind. <code><a href="reference/prune_shared.html">prune_shared()</a></code> reclaims these orphans. It removes only regions whose creating process is no longer running.</p>
 </div>
 <div class="section level3">
@@ -226,7 +227,7 @@
 <span><span class="va">m</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://shikokuchuo.net/mizu/reference/mizu_map.html" class="external-link">mizu_map</a></span><span class="op">(</span><span class="va">p</span>, <span class="va">shared_df</span>, \<span class="op">(</span><span class="va">col</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">col</span><span class="op">)</span>, .template <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/numeric.html" class="external-link">numeric</a></span><span class="op">(</span><span class="fl">1</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://shikokuchuo.net/mizu/reference/mizu_submit.html" class="external-link">mizu_collect</a></span><span class="op">(</span><span class="va">m</span><span class="op">)</span></span>
 <span><span class="co">#&gt;            V1            V2            V3            V4            V5 </span></span>
-<span><span class="co">#&gt;  0.0007697908 -0.0007094785 -0.0007802216  0.0003363780 -0.0003906289</span></span>
+<span><span class="co">#&gt;  0.0003364681 -0.0001882625 -0.0002025352  0.0002281523 -0.0000643697</span></span>
 <span></span>
 <span><span class="fu"><a href="https://shikokuchuo.net/mizu/reference/mizu_pool_stop.html" class="external-link">mizu_pool_stop</a></span><span class="op">(</span><span class="va">p</span><span class="op">)</span></span></code></pre></div>
 <div class="section level3">
@@ -236,7 +237,7 @@
 <p>mori remains the right choice when:</p>
 <ul>
 <li>You have a parallel stack already. A mori shared object works for any <code><a href="https://rdrr.io/r/base/serialize.html" class="external-link">serialize()</a></code> pathway — mirai, parallel, callr, future.</li>
-<li>Data must outlive a pool. A mori region is named and lives until R’s garbage collector frees the last reference. Any process on the machine can map it by name.</li>
+<li>Data must outlive a pool. While the creating process holds a shared object, any process on the machine can map its region by name.</li>
 </ul>
 <p>–</p>
 <p>The mori project is released with a <a href="https://mori.r-lib.org/CODE_OF_CONDUCT.html">Contributor Code of Conduct</a>. When you contribute to this project, you agree to obey its terms.</p>

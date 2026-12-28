@@ -283,6 +283,8 @@ int1       ::= [1-9][0-9]*       # 1-based, no leading zeros</code></pre>
 <li>
 <strong>Reference table</strong>: a table-bearing root inserts <code>mori_root_tag</code> between the SHM keeper and root view; <code>mori_keeper_next</code> follows holder slot 0, so identifier and mapping walks see the original chain. Nested lists and leaves inherit the context. Plain vectors, strings and nested-list access do not decode it; the first persistent name in a serialized leaf or attribute blob decodes the table once per wrap. Separate wraps have independent identities, and a failed decode poisons only its own wrap.</li>
 <li>
+<strong>Emitted references</strong>: a view emitted by reference into a region that <code>mori_create</code> is writing (a remote leaf, or an identifier from a <code>Serialized_state</code> method) has its data1 keeper retained by the new host extptr’s protected slot (<code>mori_emit</code>), so the referenced name lives as long as the referring share. A view obtained by name, including a remote leaf read back, does not own its region’s name.</li>
+<li>
 <strong>Lifetime</strong>: leaves pin the root SHM through the chain (leaf → views → shm → host); every <code>R_MakeExternalPtr</code> retains its <code>prot</code>, so the chain survives GC of enclosing ALTLISTs. <code>mori_format_chain</code> is the only chain walker (<code>mori_owned_tag</code> hops, always <code>mori_list_view *</code>).</li>
 </ul></div>
 </div>
