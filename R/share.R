@@ -38,6 +38,8 @@
 #'
 #' `share()` is idempotent: calling it on an object that is already backed by
 #' shared memory returns the input unchanged without allocating a new region.
+#' The exception is a shared object whose value has been modified in place:
+#' `share()` writes its current value to a new region.
 #'
 #' **Important**: ensure the return value of `share()` is not garbage
 #' collected before a consumer can map its shared memory.
@@ -132,7 +134,9 @@ is_shared <- function(x) .Call(mori_is_shared, x)
 #' @param x a shared object as returned by [share()] or [map_shared()].
 #'
 #' @return A character string identifying the shared object, or `NULL` if
-#'   `x` is not a shared object. For a sub-list or element extracted from a
+#'   `x` is not a shared object, or is one whose value has been modified in
+#'   place and so no longer matches its region. For a sub-list or element
+#'   extracted from a
 #'   shared list, the string carries a bracketed 1-based index path (e.g.
 #'   `"/mori_abc_1[2,3]"`). [map_shared()] accepts both forms; the
 #'   path-qualified form returns the addressed sub-object directly. The

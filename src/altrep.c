@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: 77cd87fe32f0f6f1329efb77123e26381fef1d7b (commit 77cd87fe32f0f6f1329efb77123e26381fef1d7b, 2026-12-28T12:10:12Z)
+   Ref: 597b179445deb29151cef068917fc091fe6c6c94 (commit 597b179445deb29151cef068917fc091fe6c6c94, 2026-12-29T15:56:16Z)
    Source: mizu src/view.c — the ALTREP view layer of mori. */
 
 #include <limits.h>
@@ -702,10 +702,10 @@ static const void *mori_vec_Dataptr_or_null(SEXP x) {
 static void *mori_vec_Dataptr(SEXP x, Rboolean writable) {
 
   SEXP d2 = R_altrep_data2(x);
+  mori_vec *v = (mori_vec *) R_ExternalPtrAddr(R_altrep_data1(x));
+  if (writable) v->diverged = MORI_DIVERGED_UNKNOWN;
   if (d2 != R_NilValue)
     return writable ? mori_data_ptr(d2) : (void *) mori_data_ro(d2);
-
-  mori_vec *v = (mori_vec *) R_ExternalPtrAddr(R_altrep_data1(x));
 
   if (!writable)
     return (void *) v->data;
@@ -889,6 +889,7 @@ SEXP mori_vec_wrap(const void *data, R_xlen_t length, int sexptype,
   v->data = data;
   v->length = length;
   v->index = MORI_INDEX_NONE;
+  v->diverged = 0;
 
   SEXP ptr = PROTECT(R_MakeExternalPtr(v, mori_owned_tag, keeper));
   R_RegisterCFinalizerEx(ptr, mori_owned_finalizer, TRUE);
@@ -922,6 +923,7 @@ typedef struct {
   R_xlen_t length;
   int64_t str_bytes;  /* size of the packed string area; bounds each span */
   int32_t index;   /* MORI_INDEX_NONE = standalone, else ALTLIST element */
+  int32_t diverged;  /* as mori_vec's */
 } mori_str;
 
 _Static_assert(offsetof(mori_str, owned) == 0,
@@ -970,10 +972,11 @@ static const void *mori_string_Dataptr_or_null(SEXP x) {
 
 static void *mori_string_Dataptr(SEXP x, Rboolean writable) {
   SEXP d2 = R_altrep_data2(x);
+  mori_str *s = (mori_str *) R_ExternalPtrAddr(R_altrep_data1(x));
+  if (writable) s->diverged = MORI_DIVERGED_UNKNOWN;
   if (d2 != R_NilValue)
     return (void *) mori_data_ro(d2);
 
-  mori_str *s = (mori_str *) R_ExternalPtrAddr(R_altrep_data1(x));
   R_xlen_t n = s->length;
   SEXP mat = PROTECT(Rf_allocVector(STRSXP, n));
   for (R_xlen_t i = 0; i < n; i++)
@@ -984,6 +987,11 @@ static void *mori_string_Dataptr(SEXP x, Rboolean writable) {
   mori_release_once(&s->owned);
 
   return (void *) mori_data_ro(mat);
+}
+
+static void mori_string_Set_elt(SEXP x, R_xlen_t i, SEXP v) {
+  mori_string_Dataptr(x, TRUE);
+  SET_STRING_ELT(R_altrep_data2(x), i, v);
 }
 
 static SEXP mori_string_Duplicate(SEXP x, Rboolean deep) {
@@ -1033,6 +1041,7 @@ SEXP mori_str_wrap(const unsigned char *region_base, R_xlen_t n,
   s->length = n;
   s->str_bytes = str_bytes;
   s->index = MORI_INDEX_NONE;
+  s->diverged = 0;
 
   SEXP ptr = PROTECT(R_MakeExternalPtr(s, mori_owned_tag, keeper));
   R_RegisterCFinalizerEx(ptr, mori_owned_finalizer, TRUE);
@@ -1145,7 +1154,9 @@ static SEXP mori_unwrap_element(unsigned char *base, int64_t region_size,
  *   data1 = extptr (tag = mori_owned_tag, addr = mori_list_view *)
  *           prot: parent extptr (shm_tag for root; parent view for sub-list)
  *   data2 = R_NilValue or cache VECSXP (length n; R_NilValue slot = uncached
- *           or NIL element — re-extracted on cache miss either way)
+ *           or NIL element — re-extracted on cache miss either way). Once the
+ *           view is detached it is the value itself: every slot is final and
+ *           a NIL slot is a NULL element
  *
  * MORL region layout (same whether root SHM or nested inside a parent):
  *   Bytes 0-3:   uint32_t magic (MORI_MAGIC_LIST, "MORL")
@@ -1180,6 +1191,7 @@ static SEXP mori_list_extptr(unsigned char *base, int64_t region_size,
   v->region_size = region_size;
   v->n_elements = n;
   v->index = index;
+  v->detached = 0;
   SEXP ptr = R_MakeExternalPtr(v, mori_owned_tag, keeper);
   R_RegisterCFinalizerEx(ptr, mori_owned_finalizer, TRUE);
   return ptr;
@@ -1271,7 +1283,7 @@ static SEXP mori_list_Elt(SEXP x, R_xlen_t i) {
   }
 
   SEXP cached = VECTOR_ELT(cache, i);
-  if (cached != R_NilValue) return cached;
+  if (cached != R_NilValue || view->detached) return cached;
 
   SEXP result = mori_unwrap_element(view->base, view->region_size,
                                     (int32_t) i, d1);
@@ -1287,20 +1299,32 @@ static const void *mori_list_Dataptr_or_null(SEXP x) {
 
 /* Full materialization fallback. The release hook is NOT fired here,
    unlike the leaf-vector materializations: extracted element views keep
-   referencing the region's pages through their own keeper chains, so a
-   list view is never fully detached while it or its elements live — the
-   release fires at the finalizer only. */
+   referencing the region's pages through their own keeper chains, so the
+   pages stay in use while the list view or its elements live — the
+   release fires at the finalizer only. A writable request detaches the
+   view, and only once every element has unwrapped: a fill that raises
+   part-way must leave the unfilled slots reading the region. */
 static void *mori_list_Dataptr(SEXP x, Rboolean writable) {
+  mori_list_view *view =
+    (mori_list_view *) R_ExternalPtrAddr(R_altrep_data1(x));
   R_xlen_t n = mori_list_Length(x);
-  for (R_xlen_t i = 0; i < n; i++)
-    mori_list_Elt(x, i);
-  if (R_altrep_data2(x) == R_NilValue) {
-    SEXP cache = PROTECT(Rf_allocVector(VECSXP, n));
-    R_set_altrep_data2(x, cache);
-    UNPROTECT(1);
+  if (view == NULL || !view->detached) {
+    for (R_xlen_t i = 0; i < n; i++)
+      mori_list_Elt(x, i);
+    if (R_altrep_data2(x) == R_NilValue) {
+      SEXP cache = PROTECT(Rf_allocVector(VECSXP, n));
+      R_set_altrep_data2(x, cache);
+      UNPROTECT(1);
+    }
+    if (writable && view != NULL) view->detached = 1;
   }
   SEXP d2 = R_altrep_data2(x);
   return writable ? mori_data_ptr(d2) : (void *) mori_data_ro(d2);
+}
+
+static void mori_list_Set_elt(SEXP x, R_xlen_t i, SEXP v) {
+  mori_list_Dataptr(x, TRUE);
+  SET_VECTOR_ELT(R_altrep_data2(x), i, v);
 }
 
 /* COW: modification produces a regular list */
@@ -2366,13 +2390,43 @@ static void mori_write_cleanup(void *data, Rboolean jump) {
   }
 }
 
-/* Unified entry point: existing views return unchanged (idempotent);
-   layoutable types size, allocate, and write through the shared layout
-   dispatchers; a 0 size means pass-through. A LISTSXP root is coerced once
-   per dispatcher — pairlist roots are rare enough to pay that for a single
-   dispatch. */
+/* Whether a view's value differs from its region's. The compare runs once
+   per writable pointer request, and only here: the region stays mapped
+   through the keeper chain after the release fires. */
+static int mori_diverged(SEXP x) {
+  if (TYPEOF(x) == VECSXP) return mori_written(x);
+  SEXP d2 = R_altrep_data2(x);
+  if (d2 == R_NilValue) return 0;
+  void *addr = R_ExternalPtrAddr(R_altrep_data1(x));
+  if (TYPEOF(x) == STRSXP) {
+    mori_str *s = (mori_str *) addr;
+    if (s->diverged == MORI_DIVERGED_UNKNOWN) {
+      /* CHARSXPs are interned: pointer equality is value equality */
+      int differs = 0;
+      for (R_xlen_t i = 0; i < s->length && !differs; i++) {
+        SEXP elt = mori_string_elt_shm(s, i);
+        differs = elt != STRING_ELT(d2, i);
+      }
+      s->diverged = differs;
+    }
+    return s->diverged;
+  }
+  mori_vec *v = (mori_vec *) addr;
+  if (v->diverged == MORI_DIVERGED_UNKNOWN)
+    v->diverged = memcmp(
+      mori_data_ro(d2), v->data,
+      (size_t) v->length * mori_sizeof_elt(TYPEOF(x))) != 0;
+  return v->diverged;
+}
+
+/* Unified entry point: a view whose value is still its region's returns
+   unchanged (idempotent); a diverged view is written to a new region like
+   the plain value it reads as. Layoutable types size, allocate, and write
+   through the shared layout dispatchers; a 0 size means pass-through. A
+   LISTSXP root is coerced once per dispatcher — pairlist roots are rare
+   enough to pay that for a single dispatch. */
 SEXP mori_create(SEXP x) {
-  if (mori_view_check(x)) return x;
+  if (mori_view_check(x) && !mori_diverged(x)) return x;
 
   SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
   mori_layout_plan plan = { .root = holder };
@@ -2508,16 +2562,21 @@ int mori_view_check(SEXP x) {
     R_ExternalPtrTag(d1) == mori_owned_tag;
 }
 
-/* The remote-leaf writer's gate (mori.h): the REF tier's predicate — a
-   vector or string view only while unmaterialized (data2 set means
-   COW'd), a list view at any time (its data2 is the read-only element
-   cache) — plus no local attributes: a remote leaf carries the referenced
-   column's own attributes, so a locally attributed view would silently
-   downgrade. */
+/* A list view's data2 is a read cache until the view is detached, so
+   reads alone never mark it written. */
+int mori_written(SEXP x) {
+  if (TYPEOF(x) != VECSXP) return R_altrep_data2(x) != R_NilValue;
+  mori_list_view *view =
+    (mori_list_view *) R_ExternalPtrAddr(R_altrep_data1(x));
+  return view != NULL && view->detached;
+}
+
+/* The remote-leaf writer's gate (mori.h): the REF tier's predicate — an
+   unwritten view — plus no local attributes: a remote leaf carries the
+   referenced column's own attributes, so a locally attributed view would
+   silently downgrade. */
 int mori_refable(SEXP x) {
-  if (!mori_view_check(x)) return 0;
-  if (TYPEOF(x) != VECSXP && R_altrep_data2(x) != R_NilValue) return 0;
-  return !ANY_ATTRIB(x);
+  return mori_view_check(x) && !mori_written(x) && !ANY_ATTRIB(x);
 }
 
 
@@ -2555,15 +2614,13 @@ SEXP mori_keeper(SEXP x) {
 }
 
 SEXP mori_shm_name(SEXP x) {
-  if (!ALTREP(x)) return R_NilValue;
+  if (!mori_view_check(x)) return R_NilValue;
   SEXP d1 = R_altrep_data1(x);
-  if (TYPEOF(d1) != EXTPTRSXP ||
-      R_ExternalPtrTag(d1) != mori_owned_tag)
-    return R_NilValue;
 
   char buf[MORI_FORMAT_BUFLEN];
   if (mori_format_chain(R_ExternalPtrProtected(d1), mori_index_of(x),
-                        buf, sizeof(buf)) != 0)
+                        buf, sizeof(buf)) != 0 ||
+      mori_diverged(x))
     return R_NilValue;
   return Rf_mkString(buf);
 }
@@ -2598,8 +2655,8 @@ SEXP mori_prune(void) {
    mori_shm_name (the .Call): bare prefix for root standalones, prefix +
    bracketed 1-based path for sub-objects. mori_format_chain is the single
    source of truth shared with mori_shm_name. On overflow / malformed
-   chain, fall back to materialization. The string class wraps materialized
-   states in a length-1 VECSXP (see mori_wrap_string_state) so that a bare
+   chain, and for a written view, fall back to materialization. The string
+   class wraps materialized states in a length-1 VECSXP (see mori_wrap_string_state) so that a bare
    STRSXP state is always an identifier. */
 
 static SEXP mori_vec_Serialized_state(SEXP x) {
@@ -2668,7 +2725,8 @@ static SEXP mori_list_Serialized_state(SEXP x) {
   if (view == NULL) return Rf_allocVector(VECSXP, 0);
 
   char buf[MORI_FORMAT_BUFLEN];
-  if (mori_format_chain(R_ExternalPtrProtected(data1), view->index,
+  if (!view->detached &&
+      mori_format_chain(R_ExternalPtrProtected(data1), view->index,
                         buf, sizeof(buf)) == 0) {
     mori_emit(x);
     return Rf_mkString(buf);
@@ -3004,6 +3062,7 @@ void mori_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   R_set_altvec_Dataptr_or_null_method(mori_list_class,
                                       mori_list_Dataptr_or_null);
   R_set_altlist_Elt_method(mori_list_class, mori_list_Elt);
+  R_set_altlist_Set_elt_method(mori_list_class, mori_list_Set_elt);
   R_set_altrep_Serialized_state_method(mori_list_class,
                                        mori_list_Serialized_state);
   R_set_altrep_Unserialize_method(mori_list_class, mori_Unserialize);
@@ -3042,6 +3101,8 @@ void mori_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   R_set_altvec_Dataptr_or_null_method(mori_string_class,
                                       mori_string_Dataptr_or_null);
   R_set_altstring_Elt_method(mori_string_class, mori_string_Elt);
+  R_set_altstring_Set_elt_method(mori_string_class,
+                                 mori_string_Set_elt);
   R_set_altrep_Serialized_state_method(mori_string_class,
                                        mori_string_Serialized_state);
   R_set_altrep_Unserialize_method(mori_string_class, mori_string_Unserialize);

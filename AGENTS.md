@@ -48,7 +48,7 @@ bash tools/vendor.sh --check            # drift gate: recompute src/VENDOR's has
 
 ## share() Dispatch (`altrep.c: mori_create`)
 
-0. Already mori-backed (`mori_view_check`) → return `x` unchanged. Idempotence required: re-sharing a sub-list view must not allocate a fresh root region (would break `shared_name()`).
+0. Already mori-backed (`mori_view_check`) and its value still its region's (`!mori_diverged`) → return `x` unchanged. Idempotence required: re-sharing a sub-list view must not allocate a fresh root region (would break `shared_name()`). A view whose value has diverged falls through and is written to a new region like the plain value it reads as; its unwritten shared elements go in as remote leaves, so only what changed is copied.
 1. Otherwise sizes via `mori_layout_size_impl(x, NULL, &plan.refs, 0, NULL, &plan)` (`ok = NULL`, `foreign = 0` — no vetoes; non-mori ALTREPs materialize through `DATAPTR_RO` at write) and writes via `mori_layout_write_plan(base, total, x, 0, &plan)` inside an `R_UnwindProtect` staging arm (a longjmp closes and unlinks the fresh region); 0 size → `x` returned as-is. Each serialized leaf and R-serialized attribute blob uses a persist hook: every distinct environment, external pointer or weak reference gets a canonical 1-based index and is serialized once into a hook-free table in the root MORL. The write pass consumes the recorded indices without reassigning them, and the table is appended after all other sections and published only after it is complete. A protected holder roots the table objects across both passes. Nested MORLs inherit the root table; MORH, MORS and foreign writes never emit one. Type ladder: `VECSXP`/`LISTSXP` → MORL (pairlists coerced to VECSXP at every level; data frames included), `STRSXP` → MORS, atomics (`REALSXP`/`INTSXP`/`LGLSXP`/`RAWSXP`/`CPLXSXP`) → MORH, everything else (incl. `NILSXP`) → pass-through. The result crosses back through the write ctx, never the unwind channel (an `R_UnwindProtect` return value arrives shared), so it leaves NAMED 0 and a first in-place write COWs in place.
 
 The result returns via `mori_make_result`, which chains the host extptr into the ALTREP's keeper chain (see Internal State and Lifetime).
@@ -74,6 +74,12 @@ Registered in `mori_altrep_init`. Numerics (`mori_real`/`integer`/`logical`/`raw
 
 Any method returning a writable pointer (or mutating) **must check `R_altrep_data2(x)` first** — if non-null, the vector is materialized and the SHM pointer is no longer authoritative. New `Dataptr` / coercion methods routinely forget this. COW materialization also fires the view's release hook early (see Internal State).
 
+### In-place writes: the name follows the value
+
+An element assignment on an unshared view writes in place and the object stays a view (`is_shared()` stays `TRUE`): numerics through the writable `Dataptr`, strings and lists through their `Set_elt` methods (`mori_string_Set_elt` materializes into `data2`; `mori_list_Set_elt` fills the element cache, sets `detached` on the `mori_list_view`, and from then on `data2` is the value). A view referenced elsewhere duplicates to a plain copy first, as before.
+
+`mori_shm_name` returns `R_NilValue` once the value differs from the region's, and `mori_create` then writes a new region (`mori_diverged`). A detached list always differs. A materialized vector or string differs only if it was written: a writable pointer request cannot tell a read from a write (`identical()` before R 4.6, `order()`, a package's `REAL()`), so it only marks the cached verdict unknown (`MORI_DIVERGED_UNKNOWN`), and the next name request compares `data2` with the region once (`memcmp` for vectors, interned `CHARSXP` pointers for strings) and caches the result until the next writable request. A value written back to the region's regains its name. An attribute edit in place is not covered: the name is unchanged and still gives the region's attributes.
+
 ## ALTREP Serialization Hooks
 
 All classes register `Serialized_state` + `Unserialize`.
@@ -82,7 +88,7 @@ All classes register `Serialized_state` + `Unserialize`.
 - **Unserialize**: `mori_Unserialize` (vec/list) and `mori_string_Unserialize`. Vec/list: a STRSXP state is always an identifier (their fallbacks are never STRSXP) — probed via `mori_shm_open_and_wrap`, a miss errors (corrupt stream); other states are materialized data. Strings: both forms are string-like, so the fallback is wrapped in a length-1 VECSXP (`mori_wrap_string_state`) — bare STRSXP = identifier, wrapper = data (unwrapped without probing). All identifier resolves route through `mori_resolve_id` (parse, open-or-cache through the consumer LRU, wrap the root or walk the path, fire the resolve hook); the walk's intermediates step via `mori_make_extptr` (bare keeper-chain extptrs, no ALTLIST/attrs — never observed), leaf via `mori_unwrap_element`.
 - **Wire hooks**: `emit(view)` fires from `Serialized_state` when an identifier (not a materialization) is emitted; `resolve(view, shm)` fires after the wrap inside `mori_resolve_id` — not `mori_walk_path`, whose direct callers fire their own. Never fires in mori: the setters are stripped at vendoring (mizu sets them at embedder load for its cross-process lifetime protocol: flag regions on escape, count remote references on arrival).
 
-Fallback to full materialization when: data2 is set (COW'd), or nesting exceeds `MORI_MAX_PATH` (64).
+Fallback to full materialization when: the view is written (`mori_written`: vector or string `data2` set, list detached), or nesting exceeds `MORI_MAX_PATH` (64).
 
 ### Identifier grammar
 
@@ -168,7 +174,7 @@ SHM lifetime is automatic via chained extptr finalizers. Four interned tags (C g
 
 **Release hook**: every owned struct embeds `mori_owned` (`release` + `release_arg`) as its first member, so the finalizer recovers it from any addr. Fires exactly once (`mori_release_once`'s NULL store) — at COW materialization or the finalizer, whichever first; internal callers pass NULL. ALTLIST views fire at the finalizer only: extracted elements keep referencing the region.
 
-`is_shared()` = `mori_view_check` (ALTREP with `mori_owned_tag` data1). `mori_shm_name()` = `mori_format_chain` (bare prefix for roots, path form for sub-objects).
+`is_shared()` = `mori_view_check` (ALTREP with `mori_owned_tag` data1). `mori_shm_name()` = `mori_format_chain` (bare prefix for roots, path form for sub-objects), `NULL` once the value has diverged from the region's.
 
 ### Keeper chain
 
@@ -194,7 +200,7 @@ The view layer (`src/mori.h`, `src/altrep.c`, `src/serialize.c`) is vendored fro
 
 testthat edition 3; `tests/testthat.R` entry point; `tests/testthat/test-*.R` grouped by topic. Nothing gated behind `skip_on_cran` or env vars. `test-corruption.R` hand-crafts malformed regions byte-by-byte and is layout-sensitive by design — it must track the layouts above (directory entries 64-byte aligned; the string block in the Arrow-shaped form via its `str_block` helper; tag-33 remote leaves via `TAG_REF`/`morl_header_v`; serialized payloads are R's **native** binary format — `serialize(..., xdr = FALSE)` — matching the package's streams). Those cases run only on Linux (file-backed `/dev/shm`), so macOS local runs skip them — CI's Ubuntu jobs are the ones that exercise them.
 
-Coverage: covr instruments the compiled C, so the vendored layer dominates the report. The workflow sources `tools/coverage-exclusions.R`, which computes `line_exclusions` from text anchors (not line numbers — they track re-vendoring) for the code mori cannot execute: the `foreign = 1` staging branches, the `ok`/`sp` veto walk, the Get_region methods (unreachable while `Dataptr_or_null` returns the SHM pointer), list `Dataptr` (never called on VECSXP), always-NULL hook branches, and the write-unwind failure arm. An anchor that stops matching fails the coverage workflow — update the anchors or the carve when re-vendoring changes these regions.
+Coverage: covr instruments the compiled C, so the vendored layer dominates the report. The workflow sources `tools/coverage-exclusions.R`, which computes `line_exclusions` from text anchors (not line numbers — they track re-vendoring) for the code mori cannot execute: the `foreign = 1` staging branches, the `ok`/`sp` veto walk, the Get_region methods (unreachable while `Dataptr_or_null` returns the SHM pointer), list `Dataptr_or_null` (never called on VECSXP), always-NULL hook branches, and the write-unwind failure arm. An anchor that stops matching fails the coverage workflow — update the anchors or the carve when re-vendoring changes these regions.
 
 ## Platform Notes
 

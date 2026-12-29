@@ -1,7 +1,9 @@
 # mori (development version)
 
 * `share()` now preserves the identity of shared reference objects in nested lists while keeping them zero-copy.
+* `shared_name()` now returns `NULL` for a shared object modified in place, and `share()` shares its new value. Previously the name still gave the old value.
 * Fixed a "region not found" error when reading a `share()` result after garbage collection of a shared object it references.
+* Assigning to an element of a shared character vector or list no longer errors.
 
 # mori 0.3.0
 
