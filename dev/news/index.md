@@ -5,9 +5,15 @@
 - [`share()`](https://mori.r-lib.org/dev/reference/share.md) now
   preserves the identity of shared reference objects in nested lists
   while keeping them zero-copy.
+- [`shared_name()`](https://mori.r-lib.org/dev/reference/shared_name.md)
+  now returns `NULL` for a shared object modified in place, and
+  [`share()`](https://mori.r-lib.org/dev/reference/share.md) shares its
+  new value. Previously the name still gave the old value.
 - Fixed a “region not found” error when reading a
   [`share()`](https://mori.r-lib.org/dev/reference/share.md) result
   after garbage collection of a shared object it references.
+- Assigning to an element of a shared character vector or list no longer
+  errors.
 
 ## mori 0.3.0
 

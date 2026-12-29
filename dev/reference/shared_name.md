@@ -22,9 +22,10 @@ shared_name(x)
 ## Value
 
 A character string identifying the shared object, or `NULL` if `x` is
-not a shared object. For a sub-list or element extracted from a shared
-list, the string carries a bracketed 1-based index path (e.g.
-`"/mori_abc_1[2,3]"`).
+not a shared object, or is one whose value has been modified in place
+and so no longer matches its region. For a sub-list or element extracted
+from a shared list, the string carries a bracketed 1-based index path
+(e.g. `"/mori_abc_1[2,3]"`).
 [`map_shared()`](https://mori.r-lib.org/dev/reference/map_shared.md)
 accepts both forms; the path-qualified form returns the addressed
 sub-object directly. The underlying shared memory region name is the
@@ -41,10 +42,10 @@ open a shared region by name.
 ``` r
 x <- share(1:100)
 shared_name(x)
-#> [1] "/mori_185e_bd7596f8"
+#> [1] "/mori_1949_1885076e"
 
 # A sub-object extracted from a shared list carries a bracketed index path:
 lst <- share(list(a = 1:3, b = letters))
 shared_name(lst[[2]])
-#> [1] "/mori_185e_bd7596f9[2]"
+#> [1] "/mori_1949_1885076f[2]"
 ```

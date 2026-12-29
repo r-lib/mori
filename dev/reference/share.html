@@ -91,7 +91,9 @@ as the returned object (or any element extracted from it) is referenced
 in R, and is freed automatically when no references remain or the session
 exits cleanly.</p>
 <p><code>share()</code> is idempotent: calling it on an object that is already backed by
-shared memory returns the input unchanged without allocating a new region.</p>
+shared memory returns the input unchanged without allocating a new region.
+The exception is a shared object whose value has been modified in place:
+<code>share()</code> writes its current value to a new region.</p>
 <p><strong>Important</strong>: ensure the return value of <code>share()</code> is not garbage
 collected before a consumer can map its shared memory.</p>
     </div>

@@ -5,15 +5,15 @@ Shared Memory for R Objects
 → [`share()`](https://mori.r-lib.org/dev/reference/share.md) writes an R
 object into shared memory and returns a shared version
 
-→ Compact ALTREP serialization — shared objects move through
+→ Compact ALTREP serialization allows shared objects to move through
 [`serialize()`](https://rdrr.io/r/base/serialize.html) and
 [`mirai()`](https://mirai.r-lib.org/reference/mirai.html) as small
 references
 
-→ Lazy access and automatic cleanup — data is read on demand and freed
-by R’s garbage collector
+→ Data is read lazily on demand and freed automatically by R’s garbage
+collector
 
-→ OS-level shared memory (POSIX / Win32) — pure C, no external
+→ Pure C implementation using OS-level shared memory with no external
 dependencies
 
   
@@ -31,13 +31,13 @@ install.packages("mori")
 memory, which is then memory-mapped by other processes using zero-copy
 ALTREP wrappers](reference/figures/mori-diagram.svg)](#why-mori)
 
-Parallel computing multiplies memory. When 8 workers each need the same
-200 MB dataset, that is 1.6 GB of serialization, transfer, and
-deserialization. RAM holds 8 separate copies.
+Parallel computing multiplies memory. 8 workers, each using the same 200
+MB dataset, hold 8 separate copies in RAM, and require 1.6 GB of
+serialization, transfer, and deserialization.
 
 [`share()`](https://mori.r-lib.org/dev/reference/share.md) writes the
 data into shared memory once. Each worker then maps the same physical
-pages. Per-worker copies become per-worker references.
+pages, and per-worker copies become per-worker references.
 
 ``` r
 
@@ -67,7 +67,7 @@ mirai_map(1:8, \(i, data) format(lobstr::obj_size(data)),
 ```
 
 The workers also skip 8 × 200 MB of serialization and deserialization,
-which gives a significant runtime saving:
+which provides a significant runtime saving:
 
 ``` r
 
@@ -76,34 +76,34 @@ boot_mean <- \(i, data) colMeans(data[sample(nrow(data), replace = TRUE), ])
 # Without mori — each daemon deserializes a full copy
 mirai_map(1:8, boot_mean, .args = list(data = df))[] |> system.time()
 #>    user  system elapsed 
-#>   0.374   4.238   7.502
+#>   0.381   4.156   7.525
 
 # With mori — each daemon maps the same shared memory
 mirai_map(1:8, boot_mean, .args = list(data = shared_df))[] |> system.time()
 #>    user  system elapsed 
-#>   0.001   0.001   3.986
+#>   0.000   0.001   3.947
 
 daemons(0)
 ```
 
 ## Usage
 
-Workers must run on the same machine, because mori shares physical RAM.
+Workers must run on the same machine because mori shares physical RAM.
 
 ### Sharing by name
 
 [`shared_name()`](https://mori.r-lib.org/dev/reference/shared_name.md)
 returns the shared memory name of a shared object.
 [`map_shared()`](https://mori.r-lib.org/dev/reference/map_shared.md)
-opens a region by this name. This passes a reference between processes
-without serialization:
+opens a region by this name. This allows a reference to be passed
+between processes without requiring R serialization:
 
 ``` r
 
 x <- share(rnorm(1e6))
 
 shared_name(x)
-#> [1] "/mori_b98b_4c12565d"
+#> [1] "/mori_1249a_a03162bd"
 ```
 
 ``` r
@@ -116,19 +116,20 @@ identical(x[], y[])
 
 ### Sharing through serialization
 
-The ALTREP serialization hooks emit the same identifier on the wire. The
-serialized form is a few bytes, regardless of the data size:
+The ALTREP serialization hooks use the same shared memory names
+internally. The serialized form is a few bytes, regardless of the data
+size:
 
 ``` r
 
 length(serialize(x, NULL))
-#> [1] 131
+#> [1] 132
 ```
 
 This is transparent to any R serialization pathway. `mirai`, `parallel`,
 `callr`, and base R
 [`serialize()`](https://rdrr.io/r/base/serialize.html) all carry shared
-objects as references, not copies.
+objects as references rather than copies.
 
 Sub-elements of a shared list serialize as references too. In this case,
 each element travels as a path into the parent shared region, not as the
@@ -172,9 +173,9 @@ strings load on demand, one element at a time.
 
 df <- share(as.data.frame(matrix(rnorm(1e7), ncol = 100)))
 shared_name(df)        # one region for all 100 columns
-#> [1] "/mori_b98b_4c12565f"
+#> [1] "/mori_1249a_a03162bf"
 shared_name(df[[50]])  # sub-path into the same region
-#> [1] "/mori_b98b_4c12565f[50]"
+#> [1] "/mori_1249a_a03162bf[50]"
 ```
 
 ### Lifetime
@@ -191,8 +192,8 @@ the process exits cleanly, R frees the shared memory automatically.
 You can still read an object opened by name with
 [`map_shared()`](https://mori.r-lib.org/dev/reference/map_shared.md) or
 [`unserialize()`](https://rdrr.io/r/base/serialize.html) after the
-creating process releases its references. That object does not keep the
-name available for other processes.
+creating process releases its references. This object does not, however,
+keep the name available for other processes.
 
 **Important:** Keep the object returned by
 [`share()`](https://mori.r-lib.org/dev/reference/share.md) in the
@@ -217,13 +218,30 @@ other processes continue to read the original shared data:
   materializes only that vector into a private copy. Other vectors in
   the same shared region stay zero-copy.
 
+A modified object no longer matches its shared region, so it has no
+shared memory name. Call
+[`share()`](https://mori.r-lib.org/dev/reference/share.md) again to
+share the new value:
+
+``` r
+
+x <- share(c(1, 2, 3))
+x[1] <- 0
+shared_name(x)
+#> NULL
+
+x <- share(x)
+shared_name(x)
+#> [1] "/mori_1249a_a03162c1"
+```
+
 ## mori and mizu
 
 [mizu](https://shikokuchuo.net/mizu/) builds a complete async and
 parallel framework over the same shared-memory core.
 
 mori-shared objects travel through mizu tasks as references. Workers map
-the same physical pages — nothing is copied onto the pool, at any data
+the same physical pages and nothing is copied onto the pool, at any data
 size:
 
 ``` r
@@ -241,7 +259,7 @@ mizu_collect(t)
 m <- mizu_map(p, shared_df, \(col) mean(col), .template = numeric(1))
 mizu_collect(m)
 #>            V1            V2            V3            V4            V5 
-#>  0.0003364681 -0.0001882625 -0.0002025352  0.0002281523 -0.0000643697
+#> -0.0005363324 -0.0003269268  0.0002152924 -0.0009632001 -0.0005813433
 
 mizu_pool_stop(p)
 ```
@@ -257,8 +275,8 @@ and Python workers.
 mori remains the right choice when:
 
 - You have a parallel stack already. A mori shared object works for any
-  [`serialize()`](https://rdrr.io/r/base/serialize.html) pathway —
-  mirai, parallel, callr, future.
+  [`serialize()`](https://rdrr.io/r/base/serialize.html) pathway (mirai,
+  parallel, callr).
 - Data must outlive a pool. While the creating process holds a shared
   object, any process on the machine can map its region by name.
 

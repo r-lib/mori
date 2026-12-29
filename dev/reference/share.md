@@ -51,7 +51,8 @@ the session exits cleanly.
 
 `share()` is idempotent: calling it on an object that is already backed
 by shared memory returns the input unchanged without allocating a new
-region.
+region. The exception is a shared object whose value has been modified
+in place: `share()` writes its current value to a new region.
 
 **Important**: ensure the return value of `share()` is not garbage
 collected before a consumer can map its shared memory.

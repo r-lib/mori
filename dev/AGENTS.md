@@ -163,10 +163,14 @@ bash tools/vendor.sh --check            # drift gate: recompute src/VENDOR's has
 
 ## share() Dispatch (`altrep.c: mori_create`)
 
-0.  Already mori-backed (`mori_view_check`) → return `x` unchanged.
-    Idempotence required: re-sharing a sub-list view must not allocate a
-    fresh root region (would break
+0.  Already mori-backed (`mori_view_check`) and its value still its
+    region’s (`!mori_diverged`) → return `x` unchanged. Idempotence
+    required: re-sharing a sub-list view must not allocate a fresh root
+    region (would break
     [`shared_name()`](https://mori.r-lib.org/dev/reference/shared_name.md)).
+    A view whose value has diverged falls through and is written to a
+    new region like the plain value it reads as; its unwritten shared
+    elements go in as remote leaves, so only what changed is copied.
 1.  Otherwise sizes via
     `mori_layout_size_impl(x, NULL, &plan.refs, 0, NULL, &plan)`
     (`ok = NULL`, `foreign = 0` — no vetoes; non-mori ALTREPs
@@ -284,6 +288,32 @@ and the SHM pointer is no longer authoritative. New `Dataptr` / coercion
 methods routinely forget this. COW materialization also fires the view’s
 release hook early (see Internal State).
 
+### In-place writes: the name follows the value
+
+An element assignment on an unshared view writes in place and the object
+stays a view
+([`is_shared()`](https://mori.r-lib.org/dev/reference/is_shared.md)
+stays `TRUE`): numerics through the writable `Dataptr`, strings and
+lists through their `Set_elt` methods (`mori_string_Set_elt`
+materializes into `data2`; `mori_list_Set_elt` fills the element cache,
+sets `detached` on the `mori_list_view`, and from then on `data2` is the
+value). A view referenced elsewhere duplicates to a plain copy first, as
+before.
+
+`mori_shm_name` returns `R_NilValue` once the value differs from the
+region’s, and `mori_create` then writes a new region (`mori_diverged`).
+A detached list always differs. A materialized vector or string differs
+only if it was written: a writable pointer request cannot tell a read
+from a write ([`identical()`](https://rdrr.io/r/base/identical.html)
+before R 4.6, [`order()`](https://rdrr.io/r/base/order.html), a
+package’s `REAL()`), so it only marks the cached verdict unknown
+(`MORI_DIVERGED_UNKNOWN`), and the next name request compares `data2`
+with the region once (`memcmp` for vectors, interned `CHARSXP` pointers
+for strings) and caches the result until the next writable request. A
+value written back to the region’s regains its name. An attribute edit
+in place is not covered: the name is unchanged and still gives the
+region’s attributes.
+
 ## ALTREP Serialization Hooks
 
 All classes register `Serialized_state` + `Unserialize`.
@@ -314,8 +344,9 @@ All classes register `Serialized_state` + `Unserialize`.
   cross-process lifetime protocol: flag regions on escape, count remote
   references on arrival).
 
-Fallback to full materialization when: data2 is set (COW’d), or nesting
-exceeds `MORI_MAX_PATH` (64).
+Fallback to full materialization when: the view is written
+(`mori_written`: vector or string `data2` set, list detached), or
+nesting exceeds `MORI_MAX_PATH` (64).
 
 ### Identifier grammar
 
@@ -503,7 +534,8 @@ referencing the region.
 [`is_shared()`](https://mori.r-lib.org/dev/reference/is_shared.md) =
 `mori_view_check` (ALTREP with `mori_owned_tag` data1).
 `mori_shm_name()` = `mori_format_chain` (bare prefix for roots, path
-form for sub-objects).
+form for sub-objects), `NULL` once the value has diverged from the
+region’s.
 
 ### Keeper chain
 
@@ -640,10 +672,10 @@ dominates the report. The workflow sources
 text anchors (not line numbers — they track re-vendoring) for the code
 mori cannot execute: the `foreign = 1` staging branches, the `ok`/`sp`
 veto walk, the Get_region methods (unreachable while `Dataptr_or_null`
-returns the SHM pointer), list `Dataptr` (never called on VECSXP),
-always-NULL hook branches, and the write-unwind failure arm. An anchor
-that stops matching fails the coverage workflow — update the anchors or
-the carve when re-vendoring changes these regions.
+returns the SHM pointer), list `Dataptr_or_null` (never called on
+VECSXP), always-NULL hook branches, and the write-unwind failure arm. An
+anchor that stops matching fails the coverage workflow — update the
+anchors or the carve when re-vendoring changes these regions.
 
 ## Platform Notes
 

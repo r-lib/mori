@@ -63,7 +63,9 @@ passed to <code><a href="map_shared.html">map_shared()</a></code> to open the sa
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A character string identifying the shared object, or <code>NULL</code> if
-<code>x</code> is not a shared object. For a sub-list or element extracted from a
+<code>x</code> is not a shared object, or is one whose value has been modified in
+place and so no longer matches its region. For a sub-list or element
+extracted from a
 shared list, the string carries a bracketed 1-based index path (e.g.
 <code>"/mori_abc_1[2,3]"</code>). <code><a href="map_shared.html">map_shared()</a></code> accepts both forms; the
 path-qualified form returns the addressed sub-object directly. The
@@ -79,12 +81,12 @@ recoverable via <code>sub("\\[.*$", "", shared_name(x))</code>.</p>
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="va">x</span> <span class="op">&lt;-</span> <span class="fu"><a href="share.html">share</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">100</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">shared_name</span><span class="op">(</span><span class="va">x</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "/mori_185e_bd7596f8"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "/mori_1949_1885076e"</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># A sub-object extracted from a shared list carries a bracketed index path:</span></span></span>
 <span class="r-in"><span><span class="va">lst</span> <span class="op">&lt;-</span> <span class="fu"><a href="share.html">share</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>a <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span>, b <span class="op">=</span> <span class="va">letters</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">shared_name</span><span class="op">(</span><span class="va">lst</span><span class="op">[[</span><span class="fl">2</span><span class="op">]</span><span class="op">]</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "/mori_185e_bd7596f9[2]"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "/mori_1949_1885076f[2]"</span>
 <span class="r-in"><span></span></span>
 </code></pre></div>
     </div>
