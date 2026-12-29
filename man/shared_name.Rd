@@ -11,7 +11,9 @@ shared_name(x)
 }
 \value{
 A character string identifying the shared object, or \code{NULL} if
-\code{x} is not a shared object. For a sub-list or element extracted from a
+\code{x} is not a shared object, or is one whose value has been modified in
+place and so no longer matches its region. For a sub-list or element
+extracted from a
 shared list, the string carries a bracketed 1-based index path (e.g.
 \code{"/mori_abc_1[2,3]"}). \code{\link[=map_shared]{map_shared()}} accepts both forms; the
 path-qualified form returns the addressed sub-object directly. The

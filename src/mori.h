@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: 77cd87fe32f0f6f1329efb77123e26381fef1d7b (commit 77cd87fe32f0f6f1329efb77123e26381fef1d7b, 2026-12-28T12:10:12Z)
+   Ref: 597b179445deb29151cef068917fc091fe6c6c94 (commit 597b179445deb29151cef068917fc091fe6c6c94, 2026-12-29T15:56:16Z)
    Source: the mizu view layer's header. */
 
 #ifndef MORI_H
@@ -96,7 +96,12 @@ typedef struct mori_vec_s {
   const void *data;
   R_xlen_t length;
   int32_t index;   /* MORI_INDEX_NONE = standalone, else ALTLIST element */
+  int32_t diverged;  /* the cached mori_shm_name verdict, or unknown */
 } mori_vec;
+
+/* A writable pointer request cannot tell a read from a write: it leaves
+   the verdict unknown, and the next identifier request compares. */
+#define MORI_DIVERGED_UNKNOWN (-1)
 
 typedef struct mori_list_view_s {
   mori_owned owned;
@@ -104,6 +109,7 @@ typedef struct mori_list_view_s {
   int64_t region_size;       /* bounds all reads within this region */
   int32_t n_elements;
   int32_t index;             /* MORI_INDEX_NONE = root, else sub-list */
+  uint8_t detached;          /* data2 is the value, no longer a read cache */
 } mori_list_view;
 
 _Static_assert(offsetof(mori_vec, owned) == 0 &&
@@ -279,10 +285,16 @@ size_t mori_layout_write_plan(unsigned char *base, size_t capacity,
    identifier parser, and a path walk over an already-open region (keeper
    flows to the returned view's chain). */
 int mori_view_check(SEXP x);
+/* A view whose value may differ from its region's: a vector or string view
+   once materialized (data2 set), a list view once detached. Such a view
+   crosses by value on every tier, and keeps its identifier only while its
+   value still equals the region's. Callers gate on mori_view_check. */
+int mori_written(SEXP x);
 /* A view that would REF top-level, unadorned — the remote-leaf writer's
    gate (the REF tier's predicate plus no local attributes: a remote leaf
    carries the referenced column's own attributes, so a locally attributed
-   or COW-materialized view keeps the serialize path's wire hooks). */
+   view keeps the serialize path's wire hooks; a written one is written by
+   value). */
 int mori_refable(SEXP x);
 SEXP mori_shm_name(SEXP x);
 /* The remote-leaf identifier: mori_shm_name(x) bounded to the

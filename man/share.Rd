@@ -47,6 +47,8 @@ exits cleanly.
 
 \code{share()} is idempotent: calling it on an object that is already backed by
 shared memory returns the input unchanged without allocating a new region.
+The exception is a shared object whose value has been modified in place:
+\code{share()} writes its current value to a new region.
 
 \strong{Important}: ensure the return value of \code{share()} is not garbage
 collected before a consumer can map its shared memory.

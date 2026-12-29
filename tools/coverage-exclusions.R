@@ -10,8 +10,8 @@
 #   * the embedder veto walk (ok != NULL, sp != NULL) — mori sizes with
 #     ok = NULL and no pre-measured sums;
 #   * ALTREP methods R never calls while Dataptr_or_null returns the SHM
-#     pointer (the Get_region set) or the vector is a list (Dataptr on
-#     VECSXP);
+#     pointer (the Get_region set) or the vector is a list
+#     (Dataptr_or_null on VECSXP);
 #   * the release-hook fire branch — the hook setters are not vendored, so
 #     no hook is ever armed;
 #   * the write-unwind cleanup's failure arm (a write that raises into a
@@ -113,9 +113,8 @@ mori_coverage_exclusions <- function(pkg = ".") {
     fn_span(altrep, "^static R_xlen_t mori_logical_Get_region\\("),
     fn_span(altrep, "^static R_xlen_t mori_raw_Get_region\\("),
     fn_span(altrep, "^static R_xlen_t mori_complex_Get_region\\("),
-    # DATAPTR on a VECSXP: no base R code path requests one.
+    # DATAPTR_OR_NULL on a VECSXP: no base R code path requests one.
     fn_span(altrep, "^static const void \\*mori_list_Dataptr_or_null\\("),
-    fn_span(altrep, "^static void \\*mori_list_Dataptr\\("),
     # foreign = 1 staging: the validity-section writes.
     block_close(altrep, "^  if \\(foreign\\) \\{$"),
     block_close(altrep, "^  if \\(foreign && type != RAWSXP\\) \\{$"),

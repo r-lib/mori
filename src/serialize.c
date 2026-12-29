@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: 77cd87fe32f0f6f1329efb77123e26381fef1d7b (commit 77cd87fe32f0f6f1329efb77123e26381fef1d7b, 2026-12-28T12:10:12Z)
+   Ref: 597b179445deb29151cef068917fc091fe6c6c94 (commit 597b179445deb29151cef068917fc091fe6c6c94, 2026-12-29T15:56:16Z)
    Source: mizu src/serialize.c — the exact-size serialize streams. */
 
 #include <R_ext/Utils.h>

@@ -264,14 +264,52 @@ test_that("share() is idempotent on already-shared objects", {
   expect_identical(share(elt), elt)
 })
 
-test_that("is_shared/shared_name preserved after COW materialization", {
+test_that("a shared object modified in place has no name and is shared anew", {
   x <- share(as.double(1:10))
-  nm <- shared_name(x)
-  expect_gt(nchar(nm), 0L)
-  x[1] <- 99
-  expect_equal(x[1], 99)
-  expect_true(is_shared(x))
-  expect_identical(shared_name(x), nm)
+  s <- share(c("a", "b", "c"))
+  l <- share(list(1, runif(10)))
+  ids <- c(shared_name(x), shared_name(s), shared_name(l))
+  elt <- shared_name(l[[2L]])
+
+  x[1L] <- 99
+  s[1L] <- "z"
+  l[[1L]] <- 2
+  expect_identical(c(is_shared(x), is_shared(s), is_shared(l)), rep(TRUE, 3L))
+  expect_null(shared_name(x))
+  expect_null(shared_name(s))
+  expect_null(shared_name(l))
+  expect_identical(shared_name(l[[2L]]), elt)
+  expect_identical(map_shared(ids[[1L]])[1L], 1)
+  expect_identical(map_shared(ids[[2L]])[1L], "a")
+  expect_identical(map_shared(ids[[3L]])[[1L]], 1)
+
+  again <- lapply(list(x, s, l), share)
+  new_ids <- vapply(again, shared_name, "")
+  expect_false(any(new_ids %in% ids))
+  expect_identical(map_shared(new_ids[[1L]])[1L], 99)
+  expect_identical(map_shared(new_ids[[2L]])[1L], "z")
+  expect_identical(map_shared(new_ids[[3L]])[[1L]], 2)
+  expect_identical(shared_name(again[[3L]][[2L]]), elt)
+})
+
+test_that("a shared object keeps its name while its value is unchanged", {
+  x <- share(as.double(1:10))
+  s <- share(c("a", "b", "c"))
+  ids <- c(shared_name(x), shared_name(s))
+
+  # identical() and == copy x privately up to R 4.6; expect_identical()
+  # would keep a reference and turn the writes below into copies
+  same <- c(identical(x, as.double(1:10)), identical(s, c("a", "b", "c")))
+  expect_identical(c(same, all(x == x)), rep(TRUE, 3L))
+  expect_identical(c(shared_name(x), shared_name(s)), ids)
+
+  x[1L] <- 99
+  s[1L] <- "z"
+  x[1L] <- 1
+  s[1L] <- "a"
+  expect_identical(c(is_shared(x), is_shared(s)), c(TRUE, TRUE))
+  expect_identical(c(shared_name(x), shared_name(s)), ids)
+  expect_identical(shared_name(share(x)), ids[[1L]])
 })
 
 test_that("shared_name returns NULL for nesting beyond MORI_MAX_PATH", {
