@@ -22,10 +22,11 @@
 # The view layer also strips the embedder-only surface mori never calls (see
 # the strip block below): the u64 landing class, the attrs interchange
 # parse/match island, the hook setters, the remote-leaf directory walk,
-# mori_release_now, mori_altrep_fini, the exported layout wrappers, and the
-# strict mori_is_int64 — dead code that would otherwise tax every coverage
-# run. The interleaved foreign/ok/sp branches inside live functions cannot
-# be carved; they are excluded from coverage instead
+# mori_release_now, mori_altrep_fini, the leaf and persistence-check hooks,
+# the exported layout wrappers, and the strict mori_is_int64 — dead code
+# that would otherwise tax every coverage run. The interleaved foreign/ok/sp
+# branches inside live functions cannot be carved; they are excluded from
+# coverage instead
 # (tools/coverage-exclusions.R).
 #
 # The carve/strip boundaries are comments in the upstream sources, never
@@ -63,8 +64,8 @@
 
 set -euo pipefail
 
-MIZU_PIN="597b179445deb29151cef068917fc091fe6c6c94"    # mizu: Drop the name of a view written in place (#89)
-LIBMIZU_PIN="188071900ceabd64b85f76dbb89026755944f180" # libmizu: Preserve shared references in MIZL layouts (#55)
+MIZU_PIN="a6ca2153b7a7e97d8f7be1e0284de8eaad6f63e9"    # mizu: Send and receive torch tensors (#91)
+LIBMIZU_PIN="1a2a9be7ee7146882c96ab146aba4c10b05d4fc7" # libmizu: Add MIZT tensor interop (#56)
 MIZU_REPO="${MIZU_REPO:-https://github.com/shikokuchuo/mizu}"
 LIBMIZU_REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 SCRIPTDIR="$(cd "$(dirname "$0")" && pwd)"
@@ -422,6 +423,9 @@ if [ "$do_region" -eq 1 ]; then
 #else
 #  define MORI_STATIC_ASSERT _Static_assert
 #endif
+/* The mapping count in mori_shm: upstream defines the spelling above the
+   carve boundary. */
+#define MORI_ATOMIC(T) _Atomic T
 #define MORI_ZC_REFCOUNT_OFF ((size_t) 24)
 #define MORI_ZC_FLAGS_OFF    ((size_t) 28)
 
@@ -451,7 +455,7 @@ EOF
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^// Binding-tier constants' '^// Handle views'
     echo
-    carve "$libmizu_root/include/mizu_ext.h" '^// The region handle struct' '^// Parker'
+    carve "$libmizu_root/include/mizu_ext.h" '^// The region handle struct' '^// Dense tensors'
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^// Utilities' '^#ifdef __cplusplus' |
       filter_decls "mizu_now mizu_self_pid mizu_rng_jump mizu_tune"
@@ -459,11 +463,12 @@ EOF
     # The layout helpers the view layer delegates to (mizu's view.h sees the
     # whole ext tier through internal.h; mori carves just these). Emission
     # order is C declaration order: each helper precedes its callers.
-    carve "$libmizu_root/include/mizu_ext.h" '^// Wire-format helpers' '^/\*\* The small pure helpers over mizu.h.s wire-format conventions'
+    carve "$libmizu_root/include/mizu_ext.h" '^// Wire-format helpers' '^/\*\* The tensor home a REF slot'
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* The MIZS string block.s four section offsets' '^/\*\* One MIZL directory entry'
     echo
-    carve "$libmizu_root/include/mizu_ext.h" '^/\*\* One MIZL directory entry plus its validity-table pair' '^/\*\* The string block.s section offsets for n strings'
+    carve "$libmizu_root/include/mizu_ext.h" '^/\*\* One MIZL directory entry plus its validity-table pair' '^/\*\* The string block.s section offsets for n strings' |
+      filter_decls "mizu_mizl_tensor"
     echo
     carve "$libmizu_root/include/mizu_ext.h" '^/\*\* The string block.s section offsets for n strings' '^/\*\* The \[32-35\] format flags word'
     echo
@@ -538,7 +543,7 @@ EOF
   # The gate: no stray mizu/MIZU remnants may survive substitution.
   # MORI_PYMIZU_* carries the intentional MIZU_ infix (see the map's direct
   # entry).
-  if grep -nE 'PYMORI|mizu_|MIZU_|0x4D495A|MIZH|MIZS|MIZL|mizh_|mizs_|mizl_|mizu\.h|mizu_ext\.h|internal\.h' \
+  if grep -nE 'PYMORI|mizu_|MIZU_|0x4D495A|MIZH|MIZS|MIZL|MIZT|mizt_|mizh_|mizs_|mizl_|mizu\.h|mizu_ext\.h|internal\.h' \
       "$stage/mori_region.h" "$stage/shm.c" | grep -v 'MORI_PYMIZU_'; then
     echo "vendor: FAIL — stray mizu remnants above (region layer)" >&2
     exit 1
@@ -571,12 +576,16 @@ if [ "$do_view" -eq 1 ]; then
   # layout wrappers (mori_create drives mori_layout_size_impl /
   # mori_layout_write_plan directly), the attrs interchange parse/match
   # island, mori_release_now, the remote-leaf directory walk,
-  # mori_altrep_fini. The zones ride mizu's sources as paired mori-vendor
-  # strip markers. Kept: the hook typedefs and variables (live code reads
+  # mori_altrep_fini, the leaf and persistence-check hooks. The zones ride
+  # mizu's sources as paired mori-vendor strip markers. Kept: the hook typedefs and variables (live code reads
   # them — they are simply never set), MORI_CACHE_MAX, the plan typedefs,
   # and the layout contract comment.
   strip_marked "$stage/altrep.c"
   strip_marked "$stage/mori.h"
+  # A mizu ref older than the persistence check has no zones in this file.
+  if grep -q 'mori-vendor: strip' "$stage/serialize.c"; then
+    strip_marked "$stage/serialize.c"
+  fi
 
   # The mori_sump comment names the carved wrapper: point it at the pass.
   sed -i.carve -e "s|sums' cursor (mori_layout_size_sums)|sums' cursor (the pre-measured size pass)|" \
@@ -588,8 +597,8 @@ if [ "$do_view" -eq 1 ]; then
   prepend_view_header "mizu src/serialize.c — the exact-size serialize streams." "$stage/serialize.c"
 
   # The carve gate: no stripped symbol may remain anywhere in the layer.
-  if grep -nE 'mori_u64|mori_attrs_match|mori_aparse|mori_attrs_as_list|mori_attrs_list_has|mori_attrs_add_int64_class|mori_attrs_resolve_form|mori_attrs_parse_hook|mori_attrs_parse_fn|mori_set_wire_hooks|mori_set_open_hook|mori_set_attrs_hooks|mori_morl_remote_walk|mori_remote_fn|mori_release_now|mori_altrep_fini|mori_layout_size_sums|mori_layout_size_plan|mori_layout_size\(|mori_layout_write\(|mori_is_int64\(' \
-      "$stage/mori.h" "$stage/altrep.c"; then
+  if grep -nE 'mori_u64|mori_attrs_match|mori_aparse|mori_attrs_as_list|mori_attrs_list_has|mori_attrs_add_int64_class|mori_attrs_resolve_form|mori_attrs_parse_hook|mori_attrs_parse_fn|mori_set_wire_hooks|mori_set_open_hook|mori_set_attrs_hooks|mori_morl_remote_walk|mori_remote_fn|mori_release_now|mori_altrep_fini|mori_layout_size_sums|mori_layout_size_plan|mori_layout_size\(|mori_layout_write\(|mori_is_int64\(|mori_leaf|mori_set_leaf_hooks|mori_persist_|mori_set_persist_check' \
+      "$stage/mori.h" "$stage/altrep.c" "$stage/serialize.c"; then
     echo "vendor: FAIL — embedder-surface remnants above (view layer)" >&2
     exit 1
   fi

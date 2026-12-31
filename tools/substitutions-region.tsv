@@ -17,12 +17,15 @@ MIZU_	MORI_
 0x4D495A48u	0x4D4F5248u
 0x4D495A53u	0x4D4F5253u
 0x4D495A4Cu	0x4D4F524Cu
+0x4D495A54u	0x4D4F5254u
 MIZH	MORH
 MIZS	MORS
 MIZL	MORL
+MIZT	MORT
 mizh_	morh_
 mizs_	mors_
 mizl_	morl_
+mizt_	mort_
 /mizu"	/mori"
 "internal.h"	"mori_region.h"
 internal.h	the internal header

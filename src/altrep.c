@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: 597b179445deb29151cef068917fc091fe6c6c94 (commit 597b179445deb29151cef068917fc091fe6c6c94, 2026-12-29T15:56:16Z)
+   Ref: a6ca2153b7a7e97d8f7be1e0284de8eaad6f63e9 (commit a6ca2153b7a7e97d8f7be1e0284de8eaad6f63e9, 2026-12-31T16:11:02Z)
    Source: mizu src/view.c — the ALTREP view layer of mori. */
 
 #include <limits.h>
@@ -36,6 +36,7 @@ static mori_resolve_hook_fn mori_resolve_hook;
 static mori_open_hook_fn mori_open_hook;
 
 
+
 /* VECSXP(1) armed for the write pass of mori_create: the keepers of the
    views emitted by reference, which the new producer must retain */
 static SEXP mori_owners;
@@ -43,7 +44,7 @@ static SEXP mori_owners;
 static void mori_emit(SEXP view) {
   if (mori_emit_hook != NULL) mori_emit_hook(view);
   if (mori_owners == NULL) return;
-  SEXP keeper = R_altrep_data1(view);
+  SEXP keeper = ALTREP(view) ? R_altrep_data1(view) : view;
   SEXP head = VECTOR_ELT(mori_owners, 0);
   if (head != R_NilValue && CAR(head) == keeper) return;
   SET_VECTOR_ELT(mori_owners, 0, Rf_cons(keeper, head));
@@ -1350,8 +1351,7 @@ static SEXP mori_dispatch_by_magic(SEXP shm_ptr, const char *err_name);
 void mori_shm_finalizer(SEXP ptr) {
   mori_shm *shm = (mori_shm *) R_ExternalPtrAddr(ptr);
   if (shm != NULL) {
-    mori_shm_close_stack(shm, 0);
-    free(shm);
+    mori_shm_close_heap(shm, 0);
     R_ClearExternalPtr(ptr);
   }
 }
@@ -1633,10 +1633,11 @@ static size_t mori_nested_size(SEXP x, int *ok, void *shared, int foreign,
 
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP elt = VECTOR_ELT(x, i);
+    int serialized = 0;
 
     if (ok != NULL && !foreign) {
       if (ALTREP(elt) && !mori_view_check(elt) && !mori_altrep_readable(elt)) {
-        *ok = 0; return 0;
+        if (!serialized) { *ok = 0; return 0; }
       }
     }
 
@@ -1654,13 +1655,14 @@ static size_t mori_nested_size(SEXP x, int *ok, void *shared, int foreign,
           mori_serialize_count(elt);
       }
       UNPROTECT(1);
-    } else if (type == VECSXP || (type == LISTSXP && !Rf_isS4(elt))) {
+    } else if (!serialized &&
+               (type == VECSXP || (type == LISTSXP && !Rf_isS4(elt)))) {
       SEXP coerced = (type == LISTSXP) ? Rf_coerceVector(elt, VECSXP) : elt;
       PROTECT(coerced);
       elt_size = mori_nested_size(coerced, ok, shared, foreign, sp, plan);
       UNPROTECT(1);
       if ((ok != NULL && !*ok) || elt_size == 0) return 0;
-    } else if (mori_shm_eligible(type)) {
+    } else if (!serialized && mori_shm_eligible(type)) {
       int int64 = mori_int64_leaf(elt, type);
       size_t raw_size;
       if (type == STRSXP) {
@@ -1773,11 +1775,11 @@ static size_t mori_nested_write(unsigned char *base, size_t capacity,
 
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP elt = VECTOR_ELT(x, i);
+    int is_remote = 0, serialized = 0;
     int type = TYPEOF(elt);
     mori_elem entry;
     entry.data_offset = (int64_t) cur;
 
-    int is_remote = 0, broken_ref = 0;
     if (mori_refable(elt)) {
       SEXP id = PROTECT(mori_remote_id(elt));
       int64_t rlength = 0, rattrs = 0;
@@ -1802,14 +1804,14 @@ static size_t mori_nested_write(unsigned char *base, size_t capacity,
         mori_emit(elt);
         is_remote = 1;
       } else {
-        broken_ref = 1;
+        serialized = 1;
       }
       UNPROTECT(1);
     }
 
     if (is_remote) {
       cur = mori_write_advance(cur, (size_t) entry.data_size, capacity);
-    } else if (!broken_ref &&
+    } else if (!serialized &&
                (type == VECSXP || (type == LISTSXP && !Rf_isS4(elt)))) {
       SEXP coerced = (type == LISTSXP) ? Rf_coerceVector(elt, VECSXP) : elt;
       PROTECT(coerced);
@@ -1821,7 +1823,7 @@ static size_t mori_nested_write(unsigned char *base, size_t capacity,
       entry.data_size = (int64_t) written;
       UNPROTECT(1);
       cur = mori_write_advance(cur, written, capacity);
-    } else if (!broken_ref && mori_shm_eligible(type)) {
+    } else if (!serialized && mori_shm_eligible(type)) {
       int int64 = mori_int64_leaf(elt, type);
       SEXP elt_attrs = PROTECT(mori_get_attrs_for_serialize(elt));
       size_t raw_size, attrs_size = 0;
@@ -2300,6 +2302,11 @@ static size_t mori_table_write(unsigned char *base, size_t capacity,
   return total;
 }
 
+static void mori_plan_spent(const mori_layout_plan *plan) {
+  if (plan->at != plan->n)
+    Rf_error("mori: layout write disagrees with its size pass");
+}
+
 static size_t mori_layout_write_impl(unsigned char *base, size_t capacity,
                                           SEXP x, int foreign, int staged,
                                           mori_layout_plan *plan) {
@@ -2330,8 +2337,7 @@ size_t mori_layout_write_plan(unsigned char *base, size_t capacity,
                                    mori_layout_plan *plan) {
   size_t total = mori_layout_write_impl(base, capacity, x, foreign, 0,
                                              plan);
-  if (plan->at != plan->n)
-    Rf_error("mori: layout write disagrees with its size pass");
+  mori_plan_spent(plan);
   return total;
 }
 
@@ -2599,7 +2605,10 @@ mori_shm *mori_chain_shm(SEXP x) {
   if (TYPEOF(d1) != EXTPTRSXP ||
       R_ExternalPtrTag(d1) != mori_owned_tag)
     return NULL;
-  SEXP hop = R_ExternalPtrProtected(d1);
+  return mori_keeper_shm(R_ExternalPtrProtected(d1));
+}
+
+mori_shm *mori_keeper_shm(SEXP hop) {
   while (TYPEOF(hop) == EXTPTRSXP && R_ExternalPtrTag(hop) != mori_shm_tag)
     hop = mori_keeper_next(hop);
   if (TYPEOF(hop) != EXTPTRSXP) return NULL;
@@ -2607,6 +2616,7 @@ mori_shm *mori_chain_shm(SEXP x) {
   if (shm == NULL || shm->addr == NULL) return NULL;
   return shm;
 }
+
 
 SEXP mori_keeper(SEXP x) {
   if (!mori_view_check(x)) return R_NilValue;
@@ -2828,7 +2838,8 @@ SEXP mori_resolve_id(const char *id, SEXP keeper) {
    rewrites, and whether the form records known-NA-free — an MORH header pair
    does; a bare MORS root and an MORL root do not. */
 static void mori_root_descriptor(const unsigned char *base,
-                                      int64_t *length, int64_t *attrs,
+                                      size_t region_size, int64_t *length,
+                                      int64_t *attrs,
                                       int *na_free) {
   uint32_t magic;
   memcpy(&magic, base, 4);
@@ -2920,8 +2931,8 @@ static int mori_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
   mori_shm *shm = mori_chain_shm(elt);
   if (shm == NULL) return -1;
   if (rc == MORI_ID_ROOT)
-    mori_root_descriptor((unsigned char *) shm->addr, length, attrs,
-                              na_free);
+    mori_root_descriptor((unsigned char *) shm->addr, shm->size, length,
+                              attrs, na_free);
   else
     mori_path_descriptor((unsigned char *) shm->addr, (int64_t) shm->size,
                               path, path_len, length, attrs, na_free);
@@ -2970,8 +2981,8 @@ static SEXP mori_unwrap_remote(unsigned char *base, int64_t region_size,
     mori_walk_path((unsigned char *) shm->addr, (int64_t) shm->size,
                         path, path_len, shm_ptr));
   if (rc == MORI_ID_ROOT)
-    mori_root_descriptor((unsigned char *) shm->addr, &rlength, &rattrs,
-                              &rna_free);
+    mori_root_descriptor((unsigned char *) shm->addr, shm->size, &rlength,
+                              &rattrs, &rna_free);
   else
     mori_path_descriptor((unsigned char *) shm->addr, (int64_t) shm->size,
                               path, path_len, &rlength, &rattrs, &rna_free);

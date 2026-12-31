@@ -20,10 +20,12 @@ i64 <- function(x) {
 MORL <- strtoi("4d4f524c", 16L) # "MORL" magic, little-endian
 MORH <- strtoi("4d4f5248", 16L) # "MORH" magic, little-endian
 MORS <- strtoi("4d4f5253", 16L) # "MORS" magic, little-endian
+MORT <- strtoi("4d4f5254", 16L) # "MORT" magic, little-endian
 REALSXP <- 14L
 STRSXP <- 16L
 VECSXP <- 19L
 TAG_REF <- 33L # remote leaf: the column lives in another region
+TAG_TENSOR <- 34L # dense tensor leaf: an embedder layout mori does not read
 
 # MORL header (64 bytes) + 32-byte directory entries (see SHM Region Layouts).
 morl_header <- function(n, attrs_offset = 0, attrs_size = 0) {
@@ -106,6 +108,30 @@ test_that("map_shared() errors on an unknown magic number", {
 
   name <- write_corrupt(c(i32(0L), raw(60L))) # 64-byte region, magic = 0
   expect_error(map_shared(name), "invalid or corrupted")
+})
+
+test_that("tensor regions and leaves are refused", {
+  if (Sys.info()[["sysname"]] != "Linux") {
+    skip("requires file-backed /dev/shm (Linux only)")
+  }
+
+  name <- write_corrupt(c(i32(MORT), raw(60L)))
+  expect_error(map_shared(name), "invalid or corrupted")
+
+  name <- write_corrupt(c(
+    morl_header(n = 1L),
+    morl_entry(
+      data_offset = 128,
+      data_size = 64,
+      sexptype = TAG_TENSOR,
+      length = 1
+    ),
+    raw(32L),
+    i32(MORT),
+    raw(60L)
+  ))
+  expect_error(map_shared(name)[[1]], "unsupported ALTREP type")
+  expect_error(map_shared(paste0(name, "[1]")), "unsupported ALTREP type")
 })
 
 test_that("map_shared() errors on a truncated MORL header", {

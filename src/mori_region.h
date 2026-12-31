@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: 188071900ceabd64b85f76dbb89026755944f180 (commit 188071900ceabd64b85f76dbb89026755944f180, 2026-12-26T19:51:58Z)
+   Ref: 1a2a9be7ee7146882c96ab146aba4c10b05d4fc7 (commit 1a2a9be7ee7146882c96ab146aba4c10b05d4fc7, 2026-12-31T13:51:18Z)
 
    The shared-memory region layer of mori, vendored from libmizu: region
    create/map/unlink over POSIX shm / Win32 file mappings, plus the region
@@ -69,6 +69,9 @@
 #else
 #  define MORI_STATIC_ASSERT _Static_assert
 #endif
+/* The mapping count in mori_shm: upstream defines the spelling above the
+   carve boundary. */
+#define MORI_ATOMIC(T) _Atomic T
 #define MORI_ZC_REFCOUNT_OFF ((size_t) 24)
 #define MORI_ZC_FLAGS_OFF    ((size_t) 28)
 
@@ -124,11 +127,14 @@ typedef enum mori_type_e {
   MORI_TYPE_STR = 16,         /**< string vector (MORS layout) */
   MORI_TYPE_VEC = 19,         /**< list tree (MORL layout) */
   MORI_TYPE_RAW = 24,         /**< bytes */
-  MORI_TYPE_INT64 = 32        /**< int64; INT64_MIN is the missing sentinel */
+  MORI_TYPE_INT64 = 32,       /**< int64; INT64_MIN is the missing sentinel */
+  MORI_TYPE_TENSOR = 34       /**< dense tensor (MORT layout); 33 is the MORL
+                                   directory's remote leaf, never a wire type */
 } mori_type;
 
 MORI_STATIC_ASSERT(MORI_TYPE_STR == 16 && MORI_TYPE_VEC == 19 &&
-                   MORI_TYPE_RAW == 24 && MORI_TYPE_INT64 == 32,
+                   MORI_TYPE_RAW == 24 && MORI_TYPE_INT64 == 32 &&
+                   MORI_TYPE_TENSOR == 34,
                    "wire type tags keep their allocated values");
 
 /** The missing-value sentinels of the atomic wire types (the R ABI fixes
@@ -157,12 +163,13 @@ MORI_STATIC_ASSERT(
 
 
 
-// Wire format: MORH / MORS / MORL region layouts ---------------------------------
+// Wire format: MORH / MORS / MORL / MORT region layouts ---------------------------
 
-/** Region magics (first 4 bytes): atomic vector, string vector, list tree.
-   Every layout opens with a 64-byte header; bytes [24-63] were reserved
-   (written zero). The zc protocol owns [24-31]; the format flags, validity
-   section and root MORL table locator own the assigned words below.
+/** Region magics (first 4 bytes): atomic vector, string vector, list tree,
+   dense tensor. Every layout opens with a 64-byte header and the zc protocol
+   owns [24-31]. MORH / MORS / MORL share the format flags, validity words and
+   root MORL table locator below; MORT assigns its own header fields after the
+   zc word.
 
    Header bytes [32-35] are the format flags word. Bit 0 is the S4 object bit,
    which the layouts otherwise cannot carry. Bit 1 marks a shared-reference
@@ -223,8 +230,12 @@ MORI_STATIC_ASSERT(
    (STRSXP), a nested MORL (VECSXP) or a serialized stream (sexptype 0); the
    leaf's attrs blob is the last attrs_size bytes of data_size. Bit 30 of the
    entry's sexptype is the leaf's S4 bit; the remainder is a listed tag: 0
-   (serialized), the atomic tags, STR, VEC, and 32 (MORI_TYPE_INT64 is legal on
-   MORL leaves). Tag 33 is a remote leaf: the column lives in another region and
+   (serialized), the atomic tags, STR, VEC, 32 (MORI_TYPE_INT64 is legal on
+   MORL leaves) and 34 (MORI_TYPE_TENSOR). A tensor leaf's data is one complete
+   MORT layout: data_size is its exact total, attrs_size is 0, length is its
+   element count, the S4 bit is never set, the validity pair is {0,0}, and the
+   layout's own [24-31] bytes are zero (the region's count is the root's).
+   Directory tag 33 is a remote leaf: the column lives in another region and
    crosses by reference. data_offset / data_size hold the identifier span (the
    region name, optionally name[i,j,...] with 1-based decimal indices, 1-255
    bytes); length and attrs_size describe the referenced column as resolved, the
@@ -242,15 +253,25 @@ MORI_STATIC_ASSERT(MORI_MORL_TAG_REMOTE == 33 &&
                    MORI_MORL_TAG_REMOTE != MORI_TYPE_STR &&
                    MORI_MORL_TAG_REMOTE != MORI_TYPE_VEC &&
                    MORI_MORL_TAG_REMOTE != MORI_TYPE_RAW &&
-                   MORI_MORL_TAG_REMOTE != MORI_TYPE_INT64,
+                   MORI_MORL_TAG_REMOTE != MORI_TYPE_INT64 &&
+                   MORI_MORL_TAG_REMOTE != MORI_TYPE_TENSOR,
                    "the remote-leaf tag collides with no mori_type");
 MORI_STATIC_ASSERT(MORI_REF_ID_MAX == 255 && MORI_REF_ID_MAX <= UINT8_MAX,
                    "a reference identifier length fits its u8 wire field");
 
-#define MORI_MAGIC_VEC   0x4D4F5248u  /**< "MORH" */
-#define MORI_MAGIC_STR   0x4D4F5253u  /**< "MORS" */
-#define MORI_MAGIC_LIST  0x4D4F524Cu  /**< "MORL" */
-#define MORI_HEADER_SIZE 64
+#define MORI_MAGIC_VEC    0x4D4F5248u  /**< "MORH" */
+#define MORI_MAGIC_STR    0x4D4F5253u  /**< "MORS" */
+#define MORI_MAGIC_LIST   0x4D4F524Cu  /**< "MORL" */
+/** MORT (dense CPU tensor): [4] DLPack dtype code u8, [5] dtype bits u8,
+   [6-7] lanes u16 (1), [8-11] device type i32 (CPU), [12-15] device id i32 (0),
+   [16-19] ndim u32 (at most 64), [20-23] flags u32 (0), [32-39] strided data
+   span i64, [40] producer home u8 (0 unspecified, 1 torch, 2 numpy), [41-63]
+   reserved zero. Shape and stride i64 arrays follow at 64 and 64 + 8 * ndim;
+   data begins at align64(64 + 16 * ndim). Strides are element units and
+   nonnegative. The layout stands at a region's base, or as an MORL tensor
+   leaf's data (DESIGN.md is normative). */
+#define MORI_MAGIC_TENSOR 0x4D4F5254u
+#define MORI_HEADER_SIZE  64
 
 MORI_STATIC_ASSERT(MORI_ZC_REFCOUNT_OFF == 24 && MORI_ZC_FLAGS_OFF == 28 &&
                    MORI_HDR_FLAGS_OFF == 32 && MORI_HDR_VALID_OFF == 40 &&
@@ -407,6 +428,8 @@ MORI_STATIC_ASSERT(MORI_LANG_NONE == 0 && MORI_LANG_BYTES == 1 &&
 #define MORI_CAP_LABELED_FACTOR (1u << 10) /**< reads named factors: the
    factor attr shape with an added names strv of the value's length — on
    the 'I' inline form and a layout attribute blob */
+#define MORI_CAP_MORT (1u << 11) /**< reads MORT tensor regions, 0x14
+   tensor leaves and MORL tensor leaves (directory tag 34) */
 
 /** The identity word: the language in bits 0-7, the 32-bit capability mask
    in bits 32-63, bits 8-31 reserved: written zero and ignored by readers
@@ -443,6 +466,10 @@ struct mori_shm_s {
                                     huge (set by a successful MADV_COLLAPSE;
                                     one-way latch — a shared mapping's folios
                                     are never split by mizu) */
+  uint8_t view_rw;             /**< view-opened mapping's tail is writable;
+                                    sticky across cached region reuse */
+  MORI_ATOMIC(uint32_t) refs;  /**< holders of this process's mapping; heap
+                                    handles only (mori_shm_retain) */
 #ifdef _WIN32
   void *handle;
 #endif
@@ -521,6 +548,7 @@ MORI_STATIC_ASSERT(MORI_MORS_OFFSETS_OFF(0) == 0 &&
 
 MORI_STATIC_ASSERT(MORI_AUX_HI_SHIFT == 8 && MORI_AUX_TYPE_MASK == UINT64_C(0xFF) &&
                    MORI_TYPE_INT64 < (1 << MORI_AUX_HI_SHIFT) &&
+                   MORI_TYPE_TENSOR < (1 << MORI_AUX_HI_SHIFT) &&
                    MORI_AUX_PACK(MORI_TYPE_INT64, 27) ==
                      (UINT64_C(32) | (UINT64_C(27) << 8)),
                    "aux packs a wire type below the high field");
@@ -560,6 +588,7 @@ MORI_STATIC_ASSERT(offsetof(mori_morl_entry, data_offset) ==
                    offsetof(mori_morl_entry, valid) == MORI_MORL_ENTRY_SIZE,
                    "mori_morl_entry prefixes the wire directory entry");
 
+
 MORI_EXT_INLINE mori_mors_geom mori_ext_mors_geometry_impl(int64_t n) {
   mori_mors_geom g;
   g.validity = 0;
@@ -589,6 +618,8 @@ MORI_EXT_INLINE size_t mori_type_elt_size(int type) {
   case MORI_TYPE_RAW: return 1;
   case MORI_TYPE_INT64: return sizeof(int64_t);
   case MORI_TYPE_CPLX: return 2 * sizeof(double);
+  /* Tensor element width belongs to its dtype, not the layout's wire type. */
+  case MORI_TYPE_TENSOR:
   default:           return 0;
   }
 }
@@ -672,7 +703,8 @@ MORI_EXT_INLINE int mori_ext_atomic_tag_ok(int32_t tag) {
 
 /** A directory entry's sexptype: MORI_MORL_S4 masked off, the remainder a
    listed tag: 0 (a serialized leaf), the atomic tags, STR, VEC, INT64,
-   and the remote leaf (33). Anything else unlisted rejects. */
+   the remote leaf (33) and the tensor leaf (34). Anything else unlisted
+   rejects. */
 MORI_EXT_INLINE int mori_ext_morl_tag_ok(int32_t sexptype) {
   const int32_t tag = sexptype & ~(int32_t) MORI_MORL_S4;
   switch (tag) {
@@ -680,6 +712,7 @@ MORI_EXT_INLINE int mori_ext_morl_tag_ok(int32_t sexptype) {
   case MORI_TYPE_STR:
   case MORI_TYPE_VEC:
   case MORI_MORL_TAG_REMOTE:
+  case MORI_TYPE_TENSOR:
     return 1;
   default:
     return mori_ext_atomic_tag_ok(tag);
@@ -744,8 +777,10 @@ MORI_EXT_INLINE void mori_morh_validity_set(void *base, int64_t off,
    sections for STR, the element extent for an atomic leaf. A remote leaf
    (tag 33) skips the attrs-tail and body checks: the span is the
    identifier (1–255 bytes), and length / attrs_size describe the
-   referenced column as resolved; the S4 bit rejects. Fills *e except the
-   valid pair. */
+   referenced column as resolved; the S4 bit rejects. A tensor leaf (tag
+   34) checks the entry's shape alone (no S4 bit, no attrs tail, a span
+   that holds a layout header); mori_morl_tensor validates the layout.
+   Fills *e except the valid pair. */
 MORI_EXT_INLINE int mori_ext_morl_ent(const void *base, size_t size,
                                      int64_t i, mori_morl_entry *e) {
   const unsigned char *dir = (const unsigned char *) base + MORI_MORL_ENTRY_OFF(i);
@@ -762,6 +797,12 @@ MORI_EXT_INLINE int mori_ext_morl_ent(const void *base, size_t size,
   if (tag == MORI_MORL_TAG_REMOTE) {  /* the span is the identifier */
     if ((e->sexptype & (int32_t) MORI_MORL_S4) != 0 || e->length < 0 ||
         e->data_size < 1 || e->data_size > MORI_REF_ID_MAX)
+      return -1;
+    return 0;
+  }
+  if (tag == MORI_TYPE_TENSOR) {
+    if ((e->sexptype & (int32_t) MORI_MORL_S4) != 0 || e->attrs_size != 0 ||
+        e->length < 0 || e->data_size < MORI_HEADER_SIZE)
       return -1;
     return 0;
   }
@@ -985,9 +1026,14 @@ int mori_shm_os_open(const char *name, int flags, mode_t mode);
 int mori_shm_map_named(mori_shm *shm, const char *name, int oflag, int prot,
                       int mapflags);
 #endif
-/* Unmaps only (never frees the struct); unlink != 0 also removes the
-   name. The public mori_shm_close wraps this + free. */
+/* Unmaps only (never frees the struct, never reads the mapping count);
+   unlink != 0 also removes the name. */
 void mori_shm_close_stack(mori_shm *shm, int unlink);
+/* Every heap form allocates here: the mapping count starts at 1. close_heap
+   drops one reference (any thread); the last unmaps and frees. A plain copy
+   of the struct owns no reference and must never reach it. */
+mori_shm *mori_shm_alloc(void);
+void mori_shm_close_heap(mori_shm *shm, int unlink);
 
 /* The THP extent MADV_COLLAPSE works in (the PMD unit): its congruence
    gate validates each 2 MiB extent, so collapse lengths round down to

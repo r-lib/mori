@@ -18,6 +18,7 @@ view.h	mori.h
 mizu_shm_host_release	mori_shm_host_release
 mizu_shm_create_heap	mori_shm_create_heap
 mizu_shm_close_stack	mori_shm_close_stack
+mizu_shm_close_heap	mori_shm_close_heap
 mizu_shm_open_heap	mori_shm_open_heap
 mizu_err_describe	mori_err_describe
 mizu_shm_reap	mori_shm_reap

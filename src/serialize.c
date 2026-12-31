@@ -1,10 +1,12 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: 597b179445deb29151cef068917fc091fe6c6c94 (commit 597b179445deb29151cef068917fc091fe6c6c94, 2026-12-29T15:56:16Z)
+   Ref: a6ca2153b7a7e97d8f7be1e0284de8eaad6f63e9 (commit a6ca2153b7a7e97d8f7be1e0284de8eaad6f63e9, 2026-12-31T16:11:02Z)
    Source: mizu src/serialize.c — the exact-size serialize streams. */
 
 #include <R_ext/Utils.h>
 #include "mori.h"
+
+#define MORI_PERSIST_HOOK NULL
 
 // Counting pass: compute exact serialized size -------------------------------
 
@@ -21,7 +23,8 @@ size_t mori_serialize_count(SEXP object) {
   struct R_outpstream_st out;
 
   R_InitOutPStream(&out, (R_pstream_data_t) &buf, R_pstream_binary_format,
-                   3, NULL, mori_count_bytes, NULL, R_NilValue);
+                   3, NULL, mori_count_bytes, MORI_PERSIST_HOOK,
+                   R_NilValue);
   R_Serialize(object, &out);
 
   return buf.cur;
@@ -172,7 +175,8 @@ size_t mori_serialize_into(unsigned char *dst, size_t capacity,
   struct R_outpstream_st out;
 
   R_InitOutPStream(&out, (R_pstream_data_t) &buf, R_pstream_binary_format,
-                   3, NULL, mori_write_fixed, NULL, R_NilValue);
+                   3, NULL, mori_write_fixed, MORI_PERSIST_HOOK,
+                   R_NilValue);
   R_Serialize(object, &out);
 
   return buf.cur;
