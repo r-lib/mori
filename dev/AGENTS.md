@@ -53,7 +53,10 @@ bash tools/vendor.sh --check            # drift gate: recompute src/VENDOR's has
   `mori_err_describe`. `mori_region.h` also carries the carved
   wire-format helpers (`mori_mors_geometry`, `mori_morh_validity_set`,
   `mori_na_build`, the MIZL directory-entry reader `mori_morl_elem` and
-  its chain, the type tags) the view layer resolves onto.
+  its chain, the type tags) the view layer resolves onto. libmizu’s
+  dense-tensor (MIZT) section and its `mizu_mizl_tensor` validator are
+  not carved: only the tag, magic and entry-shape check come along, and
+  mori refuses both forms (see SHM Region Layouts).
 - `src/mori.h`, `src/altrep.c` and `src/serialize.c` — the view layer:
   the ALTREP consumer classes, the MORH/MORS/MORL layout oracle/writer,
   and the exact-size serialize streams — are vendored from **mizu** by
@@ -66,7 +69,8 @@ bash tools/vendor.sh --check            # drift gate: recompute src/VENDOR's has
   plus a symbol gate; see the strip block in `tools/vendor.sh`): the u64
   landing class, the attrs interchange parse/match island, the hook
   setters, the remote-leaf directory walk, `mori_release_now`,
-  `mori_altrep_fini`, the exported layout wrappers
+  `mori_altrep_fini`, the leaf hooks (mizu’s tensor leaves) and the
+  persistence check, `mori_keeper_name`, the exported layout wrappers
   (`mori_layout_size`/`mori_layout_size_sums`/`mori_layout_size_plan`/`mori_layout_write`),
   and the strict `mori_is_int64`. What remains of the embedder hooks is
   the typedefs and always-NULL statics that live code reads. Unless
@@ -384,8 +388,10 @@ way breaks the probe-vs-corruption distinction.
 ## SHM Region Layouts
 
 Magic in the first 4 bytes (`MORI_MAGIC_*`): MORH `0x4D4F5248` vector,
-MORL `0x4D4F524C` list, MORS `0x4D4F5253` string. Every layout opens
-with a 64-byte header; bytes \[24-31\] are reserved for embedder
+MORL `0x4D4F524C` list, MORS `0x4D4F5253` string. MORT `0x4D4F5254`
+(dense tensor) is reserved from upstream: mori neither writes nor reads
+it, and a MORT root errors as an invalid region. Every layout opens with
+a 64-byte header; bytes \[24-31\] are reserved for embedder
 cross-process state, \[32-35\] hold the format flags word (bit 0: S4
 object bit; bit 1: shared-reference table on an outermost MORL root; any
 unknown set bit rejects the region as corrupt-or-newer —
@@ -453,7 +459,9 @@ reference through the consumer open + path walk, with the entry’s
 length/attrs/NA claims cross-checked against the referenced region;
 `mori_nested_write` emits it when a list being shared holds an
 already-shared, attribute-free view as an element (`mori_refable`), and
-the S4 bit is never set); other → raw zero-copy data, with bit 30 of
+the S4 bit is never set); `34` (`MORI_TYPE_TENSOR`) → tensor leaf, never
+written by mori and refused on access (`mori_vec_wrap`’s
+unsupported-type error); other → raw zero-copy data, with bit 30 of
 `sexptype` (`MORI_ELEM_S4`) flagging an S4 leaf (masked off at read).
 Non-VECSXP attrs sit at `data_offset + data_size - attrs_size`. The
 foreign-mode validity tail: one LSB-first bitmap per NA-capable atomic
@@ -507,7 +515,10 @@ SHM lifetime is automatic via chained extptr finalizers. Four interned
 tags (C globals in altrep.c):
 
 - **`mori_shm_tag`** — SHM mapping extptr (both sides). Addr
-  `mori_shm *`; finalizer `munmap`.
+  `mori_shm *`; finalizer `mori_shm_close_heap`, which drops one hold on
+  the struct’s atomic mapping count (`refs`) and at zero unmaps and
+  frees. The count is always 1 in mori (`mizu_shm_retain` is not
+  vendored). Heap `mori_shm` structs must come from `mori_shm_alloc`.
 - **`mori_host_tag`** — host-only unlink extptr from `mori_make_result`;
   addr `mori_shm *` (name on POSIX, HANDLE on Windows); finalizer
   `shm_unlink`/`CloseHandle`, skipped when creator `pid` ≠ `getpid()`
