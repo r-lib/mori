@@ -1,6 +1,6 @@
 /* Generated from libmizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/libmizu
-   Ref: 188071900ceabd64b85f76dbb89026755944f180 (commit 188071900ceabd64b85f76dbb89026755944f180, 2026-12-26T19:51:58Z)
+   Ref: 1a2a9be7ee7146882c96ab146aba4c10b05d4fc7 (commit 1a2a9be7ee7146882c96ab146aba4c10b05d4fc7, 2026-12-31T13:51:18Z)
    Source: libmizu src/shm.c — the shared-memory region layer of mori. */
 
 /* The shared-memory region layer: create/map/unlink over POSIX shm or
@@ -151,6 +151,10 @@ int mori_shm_open_stack(mori_shm *shm, const char *name) {
   shm->size = mbi.RegionSize;
   shm->handle = h;
   return 0;
+}
+
+static void shm_name_remove(mori_shm *shm) {
+  (void) shm;
 }
 
 void mori_shm_close_stack(mori_shm *shm, int unlink) {
@@ -811,16 +815,18 @@ int mori_shm_open_stack(mori_shm *shm, const char *name) {
   return 0;
 }
 
+static void shm_name_remove(mori_shm *shm) {
+  mori_shm_os_unlink(shm->name);
+#ifdef __APPLE__
+  /* Creator-only: opened regions carry pid 0 and were never logged
+     here. */
+  if (mori_shm_is_creator(shm)) mori_log_release();
+#endif
+}
+
 void mori_shm_close_stack(mori_shm *shm, int unlink) {
   if (shm->addr != NULL) munmap(shm->addr, shm->size);
-  if (unlink) {
-    mori_shm_os_unlink(shm->name);
-#ifdef __APPLE__
-    /* Creator-only: opened regions carry pid 0 and were never logged
-       here. */
-    if (mori_shm_is_creator(shm)) mori_log_release();
-#endif
-  }
+  if (unlink) shm_name_remove(shm);
   shm->addr = NULL;
 }
 
@@ -858,9 +864,23 @@ MORI_COLD void mori_err_describe(mori_errcat category, const char **summary,
 
 // Platform-independent heap-allocating variants ------------------------------
 
+mori_shm *mori_shm_alloc(void) {
+  mori_shm *shm = malloc(sizeof(mori_shm));
+  if (shm != NULL) atomic_init(&shm->refs, 1);
+  return shm;
+}
+
+void mori_shm_close_heap(mori_shm *shm, int unlink) {
+  if (unlink) shm_name_remove(shm);
+  if (atomic_fetch_sub_explicit(&shm->refs, 1, memory_order_acq_rel) != 1)
+    return;
+  mori_shm_close_stack(shm, 0);
+  free(shm);
+}
+
 mori_errcat mori_shm_create_heap(mori_shm **out, size_t size) {
   *out = NULL;
-  mori_shm *shm = malloc(sizeof(mori_shm));
+  mori_shm *shm = mori_shm_alloc();
   if (shm == NULL) return MORI_ERRCAT_NOMEMORY;
   mori_errcat rc = mori_shm_create_stack(shm, size);
   if (rc != MORI_ERRCAT_NONE) {
@@ -872,7 +892,7 @@ mori_errcat mori_shm_create_heap(mori_shm **out, size_t size) {
 }
 
 mori_shm *mori_shm_open_heap(const char *name) {
-  mori_shm *shm = malloc(sizeof(mori_shm));
+  mori_shm *shm = mori_shm_alloc();
   if (shm == NULL) return NULL;
   if (mori_shm_open_stack(shm, name) != 0) {
     free(shm);

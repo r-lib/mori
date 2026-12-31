@@ -1,6 +1,6 @@
 /* Generated from mizu by tools/vendor.sh — do not edit.
    Upstream: https://github.com/shikokuchuo/mizu
-   Ref: 597b179445deb29151cef068917fc091fe6c6c94 (commit 597b179445deb29151cef068917fc091fe6c6c94, 2026-12-29T15:56:16Z)
+   Ref: a6ca2153b7a7e97d8f7be1e0284de8eaad6f63e9 (commit a6ca2153b7a7e97d8f7be1e0284de8eaad6f63e9, 2026-12-31T16:11:02Z)
    Source: the mizu view layer's header. */
 
 #ifndef MORI_H
@@ -211,7 +211,7 @@ static inline int mori_root_type(SEXP x) {
 }
 
 /* SHM extptr finalizers, defined alongside the wrap constructors that
-   register them: mori_shm_finalizer releases this side's mapping only;
+   register them: mori_shm_finalizer drops one hold on this side's mapping only;
    mori_host_finalizer releases the SHM name/handle via
    mori_shm_host_release. */
 void mori_shm_finalizer(SEXP ptr);
@@ -309,6 +309,8 @@ SEXP mori_remote_id(SEXP x);
    identifier are the same truth, so addr/size match the parsed
    identifier's region. */
 mori_shm *mori_chain_shm(SEXP x);
+/* The same walk from a keeper. */
+mori_shm *mori_keeper_shm(SEXP keeper);
 /* The keeper a vector or string view's data1 pins — the first hop of its
    chain, whatever it is (a region wrap, a parent view's record, an
    embedder's own handle). Borrowed; R_NilValue when x is not a view. */
@@ -392,6 +394,8 @@ typedef size_t (*mori_attrs_write_fn)(unsigned char *dst, size_t capacity,
 typedef SEXP (*mori_attrs_read_fn)(SEXP result, const unsigned char *buf,
                                         size_t size);
 
+
+
 // Alignment macro and the MORS string block geometry -------------------------
 
 #define MORI_ALIGN64(x) (((x) + 63) & ~(size_t)63)
@@ -408,11 +412,12 @@ typedef SEXP (*mori_attrs_read_fn)(SEXP result, const unsigned char *buf,
                 CE_LATIN1 or CE_BYTES); 0 for an NA
      data       offsets[n] bytes — the packed string bytes, no terminators
 
-   validity, offsets and data are Arrow large_utf8's three buffers verbatim,
-   so a consumer that has checked every encoding byte is UTF-8-compatible can
-   hand the block to an Arrow reader without a copy; the encoding section is
-   the R addition (a per-CHARSXP mark Arrow has no home for). Every writer,
-   reader and size oracle takes the section offsets from this one function. */
+   validity, offsets and data are the three buffers of a columnar large_utf8
+   array verbatim, so a consumer that has checked every encoding byte is
+   UTF-8-compatible can hand the block to a columnar reader without a copy; the
+   encoding section is the R addition (a per-CHARSXP mark that format has no
+   home for). Every writer, reader and size oracle takes the section offsets
+   from this one function. */
 typedef struct mori_str_geom_s {
   size_t validity;
   size_t offsets;

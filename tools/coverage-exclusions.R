@@ -240,13 +240,14 @@ mori_coverage_exclusions <- function(pkg = ".") {
     fn_span(region, "^MORI_EXT_INLINE uint64_t mori_na_build\\("),
 
     # The MIZL directory reader arms that even crafted regions cannot reach:
-    # mori_unwrap_element's own ladder rejects an unknown tag before the
-    # reader sees it (so the tag default is pre-empted), the walk's own
+    # mori_unwrap_element's own ladder rejects an unknown or tensor tag before
+    # the reader sees it (so the tag default and tensor arm are pre-empted), the walk's own
     # bounds checks pre-empt the n32 guard, the string length bound fires
     # only past 2^50 strings — an infeasible region — and a malformed
     # remote-leaf entry errors in mori_unwrap_remote's canonical reader.
-    rel(region, "case MORI_MORL_TAG_REMOTE:", 3L, 3L),
+    rel(region, "case MORI_MORL_TAG_REMOTE:", 4L, 4L),
     rel(region, "the span is the identifier", 1L, 3L),
+    rel(region, "if \\(tag == MORI_TYPE_TENSOR\\) \\{$", 1L, 4L),
     rel(region, "MORI_MORS_DATA_OFF\\(e->length\\) > body", 1L, 1L),
     rel(region, "MORI_HEADER_SIZE\\) / MORI_MORL_ENTRY_SIZE\\)$", 1L, 1L)
   )
@@ -282,14 +283,16 @@ mori_coverage_exclusions <- function(pkg = ".") {
     rel(shm, "ftruncate\\(fd, \\(off_t\\) size\\)", 1L, 1L),
     # The confstr fallback to /tmp: confstr does not fail on macOS.
     rel(shm, "\"%s\", \"/tmp\"", 0L, 2L),
-    # close_stack's unlink arm: the only unlink = 1 caller is the
-    # write-cleanup failure arm, itself unreachable.
+    # The unlink helper: its only unlink = 1 caller is the write-cleanup
+    # failure arm, itself unreachable.
     rel(
       shm,
       "if \\(mori_shm_is_creator\\(shm\\)\\) mori_log_release\\(\\);",
-      -4L,
+      -5L,
       2L
     ),
+    # The mapping count never exceeds 1: mizu_shm_retain is not vendored.
+    rel(shm, "atomic_fetch_sub_explicit\\(&shm->refs", 1L, 1L),
     # The pre-fork guard and the exit-time live guard: create/teardown
     # counts are balanced per process, and finalizers run before library
     # unload, so neither fires.
