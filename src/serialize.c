@@ -8,7 +8,7 @@
 
 #define MORI_PERSIST_HOOK NULL
 
-// Counting pass: compute exact serialized size -------------------------------
+
 
 static void mori_count_bytes(R_outpstream_t stream, void *src, int len) {
   mori_buf *buf = (mori_buf *) stream->data;
@@ -154,7 +154,7 @@ SEXP mori_shared_ref_seal(mori_shared_refs *refs) {
 
 #undef MORI_SHARED_REF_INITIAL_CAP
 
-// Fixed-buffer counted write ---------------------------------------------------
+
 
 static void mori_write_fixed(R_outpstream_t stream, void *src, int len) {
   mori_buf *buf = (mori_buf *) stream->data;
@@ -195,13 +195,13 @@ size_t mori_serialize_into_shared(unsigned char *dst, size_t capacity,
   return buf.cur;
 }
 
-// Read callbacks for unserialize-from-buffer ---------------------------------
+
 
 static void mori_read_bytes(R_inpstream_t stream, void *dst, int len) {
   mori_buf *buf = (mori_buf *) stream->data;
   size_t n = (size_t) len;
-  /* a truncated stream fails the read: clamping would pad R_Unserialize's
-     destination with uninitialized bytes, parsed as lengths and offsets */
+
+
   if (buf->cur > buf->len || n > buf->len - buf->cur)
     Rf_error("mori: corrupt payload stream");
   memcpy(dst, buf->buf + buf->cur, n);

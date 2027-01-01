@@ -206,7 +206,7 @@ mori_coverage_exclusions <- function(pkg = ".") {
 
     # Defensive arms: broken internal state only (NULL chain links,
     # mismatched tags, unsupported types behind dispatch guards).
-    rel(altrep, "defensive; sized for MORI_MAX_PATH", 0L, 0L),
+    rel(altrep, "name_len \\+ 2 \\+ 11 \\* \\(size_t\\) len >= buflen", 1L, 1L),
     rel(altrep, "if \\(TYPEOF\\(hop\\) != EXTPTRSXP \\|\\|", 1L, 1L),
     rel(altrep, "default: break;", 0L, 0L),
     rel(altrep, "default:       return \\(void \\*\\) DATAPTR_RO", 0L, 0L),
@@ -246,7 +246,7 @@ mori_coverage_exclusions <- function(pkg = ".") {
     # only past 2^50 strings — an infeasible region — and a malformed
     # remote-leaf entry errors in mori_unwrap_remote's canonical reader.
     rel(region, "case MORI_MORL_TAG_REMOTE:", 4L, 4L),
-    rel(region, "the span is the identifier", 1L, 3L),
+    rel(region, "if \\(tag == MORI_MORL_TAG_REMOTE\\) \\{", 1L, 3L),
     rel(region, "if \\(tag == MORI_TYPE_TENSOR\\) \\{$", 1L, 4L),
     rel(region, "MORI_MORS_DATA_OFF\\(e->length\\) > body", 1L, 1L),
     rel(region, "MORI_HEADER_SIZE\\) / MORI_MORL_ENTRY_SIZE\\)$", 1L, 1L)
@@ -265,10 +265,20 @@ mori_coverage_exclusions <- function(pkg = ".") {
     # Platform-defensive arms no test can raise deterministically: the
     # macOS fcntl failure, the thread-race loser, reap-walk OOM, and
     # fstat/mmap failure on a consumer open.
-    rel(shm, "keep it past close", 0L, 3L),
-    rel(shm, "another thread's open won", 0L, 1L),
-    rel(shm, "/\\* OOM \\*/$", 0L, 1L),
-    rel(shm, "leave the log for a later retry", 0L, 0L),
+    rel(
+      shm,
+      "if \\(fd >= 0 && fcntl\\(fd, F_SETFD, FD_CLOEXEC\\) != 0\\) \\{",
+      1L,
+      4L
+    ),
+    rel(shm, "close\\(nfd\\);", 0L, 1L),
+    rel(
+      shm,
+      "if \\(mori_reap_unlink\\(name, list, cap, count\\) != 0\\) \\{",
+      1L,
+      2L
+    ),
+    rel(shm, "mori_reap_log\\(path", 1L, 1L),
     rel(shm, "if \\(fstat\\(fd, &st\\) != 0\\) \\{$", 1L, 2L),
     rel(shm, "if \\(addr == MAP_FAILED\\) \\{$", 1L, 2L),
     # The OTHER errno class: no test can drive a create into it. RLIMIT_FSIZE
@@ -296,7 +306,7 @@ mori_coverage_exclusions <- function(pkg = ".") {
     # The pre-fork guard and the exit-time live guard: create/teardown
     # counts are balanced per process, and finalizers run before library
     # unload, so neither fires.
-    rel(shm, "pre-fork state: not our log", 0L, 0L),
+    rel(shm, "^static void mori_log_release\\(", 5L, 5L),
     rel(shm, "__attribute__\\(\\(destructor\\)\\)", 2L, 2L)
   )
 

@@ -9,13 +9,13 @@
 #include "mori.h"
 #include "mori_region.h"
 
-/* ANY_ATTRIB() joined the C API in R 4.5.0; equivalent fallback for
-   earlier R, where ATTRIB() was still the sanctioned spelling. */
+
+
 #if R_VERSION < R_Version(4, 5, 0) && !defined(ANY_ATTRIB)
 #define ANY_ATTRIB(x) (ATTRIB(x) != R_NilValue)
 #endif
 
-// Global ALTREP class handles and sentinel ------------------------------------
+
 
 static R_altrep_class_t mori_list_class;
 static R_altrep_class_t mori_real_class;
@@ -24,11 +24,11 @@ static R_altrep_class_t mori_logical_class;
 static R_altrep_class_t mori_raw_class;
 static R_altrep_class_t mori_complex_class;
 static R_altrep_class_t mori_string_class;
-static SEXP mori_shm_tag;    /* tag on SHM mapping extptrs (addr is mori_shm *) */
-static SEXP mori_host_tag;   /* tag on host-only unlink extptrs (addr is mori_shm *) */
-static SEXP mori_owned_tag;  /* tag on every view ALTREP data1 extptr; addr type dispatched via TYPEOF(x) */
-static SEXP mori_root_tag;   /* per-wrap shared-reference table context */
-SEXP mori_int64_class;       /* STRSXP(1) "integer64" — preserved at init */
+static SEXP mori_shm_tag;
+static SEXP mori_host_tag;
+static SEXP mori_owned_tag;
+static SEXP mori_root_tag;
+SEXP mori_int64_class;
 
 static mori_emit_hook_fn mori_emit_hook;
 static mori_resolve_hook_fn mori_resolve_hook;
@@ -37,8 +37,8 @@ static mori_open_hook_fn mori_open_hook;
 
 
 
-/* VECSXP(1) armed for the write pass of mori_create: the keepers of the
-   views emitted by reference, which the new producer must retain */
+
+
 static SEXP mori_owners;
 
 static void mori_emit(SEXP view) {
@@ -123,8 +123,8 @@ SEXP mori_test_view_geometry(void) {
 }
 #endif
 
-/* x is the attributed object (the hook qualifies it); attrs its
-   serialized-form container (mori_get_attrs_for_serialize's). */
+
+
 static size_t mori_attrs_size(SEXP x, SEXP attrs, int *ok, void *shared,
                                    mori_layout_plan *plan) {
   int interop = 0;
@@ -197,7 +197,7 @@ static size_t mori_attrs_write(unsigned char *dst, size_t capacity,
   return written;
 }
 
-// Element directory (for list SHM layout) -------------------------------------
+
 
 typedef struct {
   int64_t data_offset;
@@ -221,7 +221,7 @@ static inline int mori_shm_eligible(int type) {
          type == RAWSXP || type == CPLXSXP || type == STRSXP;
 }
 
-// Type-dispatched data pointer (avoids non-API DATAPTR) -----------------------
+
 
 const void *mori_data_ro(SEXP x) {
   return DATAPTR_RO(x);
@@ -330,7 +330,7 @@ static int mori_attrs_blob(unsigned char *base, int64_t region_size,
         attrs_size > region_size - MORI_HEADER_SIZE - length * elt ||
         !mori_flags_known(base) || !mori_ext_table_absent(base))
       return -1;
-    if (elt == 0) return 1; /* the root wrapper owns the unsupported-type error */
+    if (elt == 0) return 1;
     *blob = base + MORI_HEADER_SIZE + length * elt;
     *blob_size = attrs_size;
     return 0;
@@ -363,10 +363,10 @@ static int mori_attrs_blob(unsigned char *base, int64_t region_size,
   return -1;
 }
 
-// Attribute helpers for API compliance ----------------------------------------
 
-/* Named list on R >= 4.6.0, pairlist otherwise. R_NilValue if none.
-   Caller must PROTECT. */
+
+
+
 static inline SEXP mori_get_attrs_for_serialize(SEXP x) {
 #if R_VERSION >= R_Version(4, 6, 0)
   return ANY_ATTRIB(x) ? R_getAttributes(x) : R_NilValue;
@@ -375,13 +375,13 @@ static inline SEXP mori_get_attrs_for_serialize(SEXP x) {
 #endif
 }
 
-/* The raw-tier integer64 gate: a REALSXP whose entire attribute set is
-   class = "integer64" (bit64's exact layout) stages as bare int64 bytes —
-   the wire tag consumes the class at stage and re-applies it at receive, so
-   no attrs section rides the layout. Attribute shape follows
-   mori_get_attrs_for_serialize's split (named list on R >= 4.6,
-   pairlist below); the CHARSXP comparator is interned, so the class test is
-   a pointer compare. */
+
+
+
+
+
+
+
 static int view_int64_classed(SEXP x, int altrep_ok) {
   if (TYPEOF(x) != REALSXP || (!altrep_ok && ALTREP(x)) || Rf_isS4(x))
     return 0;
@@ -392,17 +392,17 @@ static int view_int64_classed(SEXP x, int altrep_ok) {
 #if R_VERSION >= R_Version(4, 6, 0)
   return XLENGTH(R_getAttributes(x)) == 1;
 #else
-  /* ATTRIB is a pairlist here, and XLENGTH errors on pairlists: the
-     class-only test is exactly one node, the class */
+
+
   return TAG(ATTRIB(x)) == R_ClassSymbol && CDR(ATTRIB(x)) == R_NilValue;
 #endif
 }
 
 
-/* The ALTREP-tolerant half: the capability gates and the interop writer ask
-   only whether the class rides the wire tag (an INT64 view's region header
-   carries it, and a by-value copy stages through *_GET_REGION either way);
-   the raw tier's data-pointer question keeps the ALTREP rejection above. */
+
+
+
+
 int mori_is_int64_any(SEXP x) {
   return view_int64_classed(x, 1);
 }
@@ -419,7 +419,7 @@ static inline int mori_layout_type(int type, int int64) {
   return int64 ? MORI_TYPE_INT64 : type;
 }
 
-/* Sets class last to avoid validation ordering issues. */
+
 static void mori_set_attrs_from(SEXP result, SEXP attrs) {
 #if R_VERSION >= R_Version(4, 6, 0)
   SEXP names = PROTECT(Rf_getAttrib(attrs, R_NamesSymbol));
@@ -439,9 +439,9 @@ static void mori_set_attrs_from(SEXP result, SEXP attrs) {
 #endif
 }
 
-/* An R reader homes any attribute set, so the hook's apply is shape-free —
-   a malformed blob rejects in the corrupt-region house style from the
-   cursor's own errors. */
+
+
+
 SEXP mori_restore_attrs(SEXP result, unsigned char *buf, size_t size,
                              mori_root_ctx *root_ctx) {
   if (size > 0 && buf[0] == MORI_INTEROP_MAGIC &&
@@ -471,9 +471,9 @@ SEXP mori_restore_tail(SEXP view, unsigned char *blob, size_t attrs_size,
   return mori_apply_s4(view, base);
 }
 
-// Identifier formatter, chain walker, and parser -----------------------------
 
-/* Tight u32 → decimal emit. Caller guarantees buffer has >= 10 bytes free. */
+
+
 static inline char *mori_u32_to_dec(char *p, uint32_t v) {
   char tmp[10];
   int n = 0;
@@ -482,16 +482,16 @@ static inline char *mori_u32_to_dec(char *p, uint32_t v) {
   return p;
 }
 
-/* Format "<name>" (len == 0) or "<name>[i1+1,i2+1,...]" (len > 0) into buf.
-   On entry path_internal[i] is 0-based and the formatter adds 1 per
-   element. Returns bytes written (excluding NUL), or -1 on defensive
-   truncation. */
+
+
+
+
 static int mori_format_path(char *buf, size_t buflen,
                             const char *name, size_t name_len,
                             const int32_t *path_internal, int len) {
 
   if (name_len + 2 + 11 * (size_t) len >= buflen)
-    return -1;  /* defensive; sized for MORI_MAX_PATH worst case */
+    return -1;
 
   char *p = buf;
   memcpy(p, name, name_len);
@@ -507,22 +507,22 @@ static int mori_format_path(char *buf, size_t buflen,
     p = mori_u32_to_dec(p, (uint32_t)(path_internal[i] + 1));
     *p++ = ',';
   }
-  p[-1] = ']';                     /* overwrite trailing ',' */
+  p[-1] = ']';
   *p = '\0';
   return (int)(p - buf);
 }
 
-/* Walk owned-tag hops up from keeper_extptr (= R_ExternalPtrProtected of the
-   leaf's data1), placing the leaf_index (if >= 0) at the rear of `path` and
-   each collected view->index ahead of it as the walk proceeds. The result
-   ends up in root→leaf order in path[rear..MORI_MAX_PATH) without a second
-   pass. Returns 0 on success, -1 on MORI_MAX_PATH overflow, -2 on malformed
-   chain (terminus not shm_tag, or NULL addr). */
+
+
+
+
+
+
 static int mori_format_chain(SEXP keeper_extptr, int32_t leaf_index,
                              char *buf, size_t buflen) {
 
   int32_t path[MORI_MAX_PATH];
-  int rear = MORI_MAX_PATH;            /* exclusive upper bound; fill toward 0 */
+  int rear = MORI_MAX_PATH;
 
   if (leaf_index >= 0) path[--rear] = leaf_index;
 
@@ -550,43 +550,43 @@ static int mori_format_chain(SEXP keeper_extptr, int32_t leaf_index,
                           path + rear, MORI_MAX_PATH - rear) < 0 ? -1 : 0;
 }
 
-/* Parse "<prefix>" or "<prefix>[i1,i2,...]" with 1-based positive indices.
-   On MORI_ID_ROOT or MORI_ID_PATH, name_out is NUL-terminated
-   with the prefix (variable length, bounded by name_out_size - 1; pass
-   MORI_NAME_MAX). On MORI_ID_PATH, path_out (capacity
-   MORI_MAX_PATH) is filled with 0-based indices and *path_len is set
-   to the count (>= 1). On MORI_ID_BAD, all outputs are indeterminate. */
+
+
+
+
+
+
 mori_id_kind mori_parse_id(const char *s, char *name_out,
                                     size_t name_out_size, int32_t *path_out,
                                     int *path_len) {
 
-  /* Step 1: length cap (cheapest possible bound) */
+
   const char *eos = (const char *) memchr(s, '\0', MORI_IDENTIFIER_MAX);
   if (eos == NULL) return MORI_ID_BAD;
 
-  /* Step 2: literal-prefix match */
+
   const size_t lit_len = sizeof(MORI_PREFIX_LITERAL) - 1;
   if ((size_t)(eos - s) < lit_len) return MORI_ID_BAD;
   if (memcmp(s, MORI_PREFIX_LITERAL, lit_len) != 0) return MORI_ID_BAD;
   const char *p = s + lit_len;
 
-  /* Step 3: variable-width random-part scan: hex+ '_' hex+. Each *p deref
-     is guarded by p < eos; each iteration advances p by 1; total work is
-     bounded by MORI_NAME_MAX via the (p - s) < name_out_size cap. */
+
+
+
   const char *r = p;
   while (p < eos && (size_t)(p - s) < name_out_size &&
          ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f')))
     p++;
-  if (p == r) return MORI_ID_BAD;       /* empty first hex run */
-  if (p >= eos || *p != '_') return MORI_ID_BAD; /* missing separator */
+  if (p == r) return MORI_ID_BAD;
+  if (p >= eos || *p != '_') return MORI_ID_BAD;
   p++;
   r = p;
   while (p < eos && (size_t)(p - s) < name_out_size &&
          ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f')))
     p++;
-  if (p == r) return MORI_ID_BAD;       /* empty second hex run */
+  if (p == r) return MORI_ID_BAD;
 
-  /* Step 4: copy prefix, dispatch on next byte */
+
   size_t prefix_len = (size_t)(p - s);
   if (prefix_len >= name_out_size) return MORI_ID_BAD;
   memcpy(name_out, s, prefix_len);
@@ -596,11 +596,11 @@ mori_id_kind mori_parse_id(const char *s, char *name_out,
   if (*p != '[') return MORI_ID_BAD;
   p++;
 
-  /* Step 5: path parse */
+
   int count = 0;
   while (1) {
-    /* First digit of token: must be 1-9 (rejects empty, leading zero,
-       junk, and '\0' since '\0' < '1') */
+
+
     if (*p < '1' || *p > '9') return MORI_ID_BAD;
     uint32_t val = (uint32_t)(*p - '0');
     p++;
@@ -614,23 +614,23 @@ mori_id_kind mori_parse_id(const char *s, char *name_out,
       p++;
     }
     if (count >= MORI_MAX_PATH) return MORI_ID_BAD;
-    path_out[count++] = (int32_t)(val - 1);  /* convert to 0-based */
+    path_out[count++] = (int32_t)(val - 1);
 
     if (*p == ',') { p++; continue; }
     if (*p == ']') { p++; break; }
     return MORI_ID_BAD;
   }
 
-  if (p != eos) return MORI_ID_BAD;  /* trailing junk after ']' */
+  if (p != eos) return MORI_ID_BAD;
   *path_len = count;
   return MORI_ID_PATH;
 }
 
-// Generic finalizer for mori_owned_tag extptrs (vec / str / view) ------------
 
-/* The embedder release callback (the mori_owned first member of every owned
-   struct): fired here or at COW materialization, whichever comes first — the
-   NULL store is what makes it once-only. */
+
+
+
+
 static inline void mori_release_once(mori_owned *o) {
   if (o->release != NULL) {
     o->release(o->release_arg);
@@ -674,15 +674,15 @@ SEXP mori_keeper_next(SEXP hop) {
   return R_ExternalPtrProtected(hop);
 }
 
-// ALTREP atomic vector methods (shared by all 5 types) ------------------------
 
-/*
- * Layout:
- *   data1 = extptr (tag = mori_owned_tag, addr = mori_vec *)
- *           protected value keeps the parent SHM extptr alive (shm_tag for
- *           standalone, parent view for element within an ALTLIST)
- *   data2 = R_NilValue while SHM-backed; regular SEXP after materialization
- */
+
+
+
+
+
+
+
+
 
 static R_xlen_t mori_vec_Length(SEXP x) {
   SEXP d2 = R_altrep_data2(x);
@@ -711,9 +711,9 @@ static void *mori_vec_Dataptr(SEXP x, Rboolean writable) {
   if (!writable)
     return (void *) v->data;
 
-  /* COW: materialize to a regular R vector. Attributes live on the ALTREP
-     wrapper x, not on data2 — no method reads data2's attrs, and R's
-     ALTREP serialize reapplies ATTRIB(x) on top of the unserialized state. */
+
+
+
   R_xlen_t n = v->length;
   int type = TYPEOF(x);
   SEXP mat = PROTECT(Rf_allocVector(type, n));
@@ -722,16 +722,16 @@ static void *mori_vec_Dataptr(SEXP x, Rboolean writable) {
   R_set_altrep_data2(x, mat);
   UNPROTECT(1);
 
-  /* the shared pages are dead weight from here — release them early */
+
   mori_release_once(&v->owned);
 
   return p;
 }
 
-/* Element and range reads straight off the shared pages (data2 once
-   materialized): without them R's defaults issue a writable DATAPTR
-   request, so the first x[1] would COW-materialize the whole view and fire
-   the loan. */
+
+
+
+
 static double mori_real_Elt(SEXP x, R_xlen_t i) {
   SEXP d2 = R_altrep_data2(x);
   if (d2 != R_NilValue) return REAL_ELT(d2, i);
@@ -812,10 +812,10 @@ static R_xlen_t mori_complex_Get_region(SEXP x, R_xlen_t i, R_xlen_t n,
   return mori_vec_region(x, i, n, buf);
 }
 
-/* `[` gathers straight off the shared pages (data2 once materialized):
-   without this hook base R's ExtractSubset falls back to a per-element
-   Elt loop. indx arrives normalized by makeSubscript (no negatives or
-   zeros); NA and out-of-range yield NA. */
+
+
+
+
 static SEXP mori_vec_Extract_subset(SEXP x, SEXP indx, SEXP call) {
   (void) call;
   SEXP d2 = R_altrep_data2(x);
@@ -833,9 +833,9 @@ static SEXP mori_vec_Extract_subset(SEXP x, SEXP indx, SEXP call) {
   SEXP result = PROTECT(Rf_allocVector(TYPEOF(x), n));
   void *dst = mori_data_ptr(result);
 
-  /* range-test in the double domain, before the cast: casting NaN, Inf or
-     a huge value to R_xlen_t is undefined behaviour (NaN fails both
-     comparisons, Inf the upper one) */
+
+
+
 #define MORI_SUBSET(TYPE, NA_STMT) do { \
     TYPE *out = (TYPE *) dst; \
     const TYPE *s = (const TYPE *) src; \
@@ -857,7 +857,7 @@ static SEXP mori_vec_Extract_subset(SEXP x, SEXP indx, SEXP call) {
 
   switch (TYPEOF(x)) {
   case REALSXP: MORI_SUBSET(double, out[i] = NA_REAL); break;
-  case INTSXP:  /* fall through */
+  case INTSXP:
   case LGLSXP:  MORI_SUBSET(int, out[i] = NA_INTEGER); break;
   case RAWSXP:  MORI_SUBSET(Rbyte, out[i] = 0); break;
   case CPLXSXP: MORI_SUBSET(Rcomplex, out[i].r = NA_REAL; out[i].i = NA_REAL); break;
@@ -896,8 +896,8 @@ SEXP mori_vec_wrap(const void *data, R_xlen_t length, int sexptype,
   R_RegisterCFinalizerEx(ptr, mori_owned_finalizer, TRUE);
 
   SEXP result = PROTECT(R_new_altrep(cls, ptr, R_NilValue));
-  /* the single class-application home: covers the SHM_VEC/REF top-level
-     read, the identifier walk/resolve path, and MORL leaf reads */
+
+
   if (sexptype == MORI_TYPE_INT64)
     Rf_classgets(result, mori_int64_class);
   UNPROTECT(2);
@@ -905,15 +905,15 @@ SEXP mori_vec_wrap(const void *data, R_xlen_t length, int sexptype,
 }
 
 
-// ALTSTRING methods -----------------------------------------------------------
 
-/*
- * Layout:
- *   data1 = extptr (tag = mori_owned_tag, addr = mori_str *)
- *           protected value keeps the parent SHM extptr alive (shm_tag for
- *           standalone, parent view for element within an ALTLIST)
- *   data2 = R_NilValue while SHM-backed; regular STRSXP after materialization
- */
+
+
+
+
+
+
+
+
 
 typedef struct {
   mori_owned owned;
@@ -922,9 +922,9 @@ typedef struct {
   const unsigned char *encoding;
   const unsigned char *data;
   R_xlen_t length;
-  int64_t str_bytes;  /* size of the packed string area; bounds each span */
-  int32_t index;   /* MORI_INDEX_NONE = standalone, else ALTLIST element */
-  int32_t diverged;  /* as mori_vec's */
+  int64_t str_bytes;
+  int32_t index;
+  int32_t diverged;
 } mori_str;
 
 _Static_assert(offsetof(mori_str, owned) == 0,
@@ -938,8 +938,8 @@ static inline SEXP mori_string_elt_shm(mori_str *s, R_xlen_t i) {
   memcpy(&hi, s->offsets + 8 * ((size_t) i + 1), 8);
   unsigned enc = s->encoding[i];
 
-  /* Bounds-check the span against the packed string area before reading;
-     a CHARSXP holds at most INT_MAX bytes. */
+
+
   if (lo < 0 || hi < lo || hi > s->str_bytes || hi - lo > INT_MAX ||
       enc > CE_BYTES)
     Rf_error("mori: invalid string data");
@@ -1006,16 +1006,16 @@ static SEXP mori_string_Duplicate(SEXP x, Rboolean deep) {
   return result;
 }
 
-/* region_base: points to the string block. data_size: bytes available for
-   the block (the caller excludes any trailing attributes) — the sections
-   ahead of the string bytes must fit within it, and the remainder is
-   recorded as str_bytes to bound each offset span at Elt time. The two end
-   offsets are checked here, in O(1); every span is checked as it is read. */
+
+
+
+
+
 SEXP mori_str_wrap(const unsigned char *region_base, R_xlen_t n,
                    int64_t data_size, SEXP keeper,
                    mori_release_fn release, void *release_arg) {
 
-  /* n bounded by the offsets section alone keeps the geometry overflow-free */
+
   if (n < 0 || data_size < 0 || n > data_size / 8)
     Rf_error("mori: invalid string data");
 
@@ -1052,7 +1052,7 @@ SEXP mori_str_wrap(const unsigned char *region_base, R_xlen_t n,
   return result;
 }
 
-// Element extraction helper (shared by list Elt and open_path) ----------------
+
 
 static SEXP mori_unwrap_remote(unsigned char *base, int64_t region_size,
                                     int32_t index, int root);
@@ -1070,8 +1070,8 @@ static SEXP mori_unwrap_element(unsigned char *base, int64_t region_size,
   memcpy(&tag, dir + MORI_MORL_SEXPTYPE_OFF, sizeof(tag));
   if ((tag & ~MORI_ELEM_S4) == MORI_TAG_REF)
     return mori_unwrap_remote(base, region_size, index, root);
-  /* The remote branch below still covers a peer changing the tag between
-     this dispatch and the full entry read. */
+
+
 
   mori_elem entry;
   memcpy(&entry, dir, sizeof(mori_elem));
@@ -1084,17 +1084,17 @@ static SEXP mori_unwrap_element(unsigned char *base, int64_t region_size,
   if (mori_oob(data_offset, data_size, region_size))
     Rf_error("mori: invalid element data");
   if ((data_offset & 63) != 0)
-    Rf_error("mori: invalid element data");   /* entries are 64-aligned */
-  /* A remote leaf's attrs_size describes the referenced column as resolved
-     — no relation to the local identifier span (the factor case: a 30-byte
-     span referencing a leaf with a 200-byte blob) */
+    Rf_error("mori: invalid element data");
+
+
+
   if (attrs_size < 0 ||
       (sexptype != MORI_TAG_REF && attrs_size > data_size))
     Rf_error("mori: invalid element data");
 
   SEXP result;
   if (sexptype == VECSXP) {
-    /* Nested MORL at base+data_offset; attrs live inside child region */
+
     result = PROTECT(mori_list_wrap(
       base + data_offset, data_size, index, keeper, NULL, NULL
     ));
@@ -1107,8 +1107,8 @@ static SEXP mori_unwrap_element(unsigned char *base, int64_t region_size,
   } else if (sexptype == MORI_TAG_REF) {
     result = PROTECT(mori_unwrap_remote(base, region_size, index, root));
   } else if (sexptype != 0) {
-    /* The claimed element data must fit within the directory entry's data
-       region (minus trailing attributes) */
+
+
     size_t elt_size = mori_sizeof_elt(sexptype);
     if (elt_size != 0 &&
         (length < 0 ||
@@ -1125,9 +1125,9 @@ static SEXP mori_unwrap_element(unsigned char *base, int64_t region_size,
     ));
   }
 
-  /* A remote leaf skips the local attr restore: its attrs_size describes
-     the referenced column, and the resolved view carries its own
-     attributes (the S4 tail needs no guard — s4 rejects on a remote leaf) */
+
+
+
   if (attrs_size > 0 && sexptype != 0 && sexptype != VECSXP &&
       sexptype != MORI_TAG_REF) {
     unsigned char *blob;
@@ -1148,37 +1148,37 @@ static SEXP mori_unwrap_element(unsigned char *base, int64_t region_size,
   return result;
 }
 
-// ALTLIST methods -------------------------------------------------------------
 
-/*
- * Layout:
- *   data1 = extptr (tag = mori_owned_tag, addr = mori_list_view *)
- *           prot: parent extptr (shm_tag for root; parent view for sub-list)
- *   data2 = R_NilValue or cache VECSXP (length n; R_NilValue slot = uncached
- *           or NIL element — re-extracted on cache miss either way). Once the
- *           view is detached it is the value itself: every slot is final and
- *           a NIL slot is a NULL element
- *
- * MORL region layout (same whether root SHM or nested inside a parent):
- *   Bytes 0-3:   uint32_t magic (MORI_MAGIC_LIST, "MORL")
- *   Bytes 4-7:   int32_t  n_elements
- *   Bytes 8-15:  int64_t  attrs_offset
- *   Bytes 16-23: int64_t  attrs_size
- *   Bytes 24-31: reserved (zero) — embedder cross-process state
- *   Bytes 32-35: uint32_t flags (bit 0: S4 object bit)
- *   Bytes 36-39: reserved (zero)
- *   Bytes 40-55: validity pair (int64_t offset, int64_t null count) — set
- *                by a foreign write, else zero
- *   Bytes 56-63: reserved (zero)
- *   Byte 64+:    element directory (32 bytes per element)
- *   Then the element data, each entry's data_offset 64-byte aligned: bare
- *   element bytes (an atomic leaf, int64 as sexptype 32), a string block (a
- *   STRSXP leaf — mori.h, mori_str_geometry), a nested MORL (a VECSXP),
- *   an R_Serialize stream (sexptype 0) or a view identifier (a remote leaf,
- *   sexptype 33); a leaf's attrs blob trails its data (the last attrs_size
- *   bytes of data_size — a remote leaf's attrs_size describes the
- *   referenced column instead).
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 static SEXP mori_list_extptr(unsigned char *base, int64_t region_size,
                                   int32_t n, int32_t index, SEXP keeper,
@@ -1198,14 +1198,14 @@ static SEXP mori_list_extptr(unsigned char *base, int64_t region_size,
   return ptr;
 }
 
-/* Validate a MORL region and return a freshly allocated owned-tag extptr
-   wrapping its mori_list_view. No ALTREP wrapper, no attribute restoration —
-   suitable for path-walk intermediates whose ALTLIST view is never observed.
-   keeper: parent extptr (shm_tag for root, owned_tag for sub-list).
-   out_attrs_offset / out_attrs_size: optional out-params (NULL to skip);
-   when non-NULL, populated with the validated attrs locator so the caller
-   can avoid re-reading the header.
-   Errors cleanly on corrupt input rather than SEGV. */
+
+
+
+
+
+
+
+
 static SEXP mori_make_extptr(unsigned char *base, int64_t region_size,
                                   int32_t index, SEXP keeper,
                                   int64_t *out_attrs_offset,
@@ -1250,7 +1250,7 @@ SEXP mori_list_wrap(unsigned char *base, int64_t region_size, int32_t index,
   v->owned.release = release;
   v->owned.release_arg = release_arg;
 
-  /* Cache is allocated lazily on first Elt access */
+
   SEXP result = PROTECT(R_new_altrep(mori_list_class, ptr, R_NilValue));
 
   result = mori_restore_tail(result, base + (size_t) attrs_offset,
@@ -1270,12 +1270,12 @@ static SEXP mori_list_Elt(SEXP x, R_xlen_t i) {
   SEXP d1 = R_altrep_data1(x);
   mori_list_view *view = (mori_list_view *) R_ExternalPtrAddr(d1);
 
-  /* Lazy cache allocation. Fresh VECSXP is naturally R_NilValue-filled,
-     which serves as the "uncached" sentinel — no init loop needed. We
-     don't cache results that are themselves R_NilValue: it's a singleton
-     (`mori_unwrap_element`'s only NIL-producing path returns R's one true
-     R_NilValue), so re-extracting on a cache miss preserves identity for
-     free without needing a separate sentinel. */
+
+
+
+
+
+
   SEXP cache = R_altrep_data2(x);
   if (cache == R_NilValue) {
     cache = PROTECT(Rf_allocVector(VECSXP, view->n_elements));
@@ -1293,18 +1293,18 @@ static SEXP mori_list_Elt(SEXP x, R_xlen_t i) {
   return result;
 }
 
-/* NULL forces R to use Elt() for element access */
+
 static const void *mori_list_Dataptr_or_null(SEXP x) {
   return NULL;
 }
 
-/* Full materialization fallback. The release hook is NOT fired here,
-   unlike the leaf-vector materializations: extracted element views keep
-   referencing the region's pages through their own keeper chains, so the
-   pages stay in use while the list view or its elements live — the
-   release fires at the finalizer only. A writable request detaches the
-   view, and only once every element has unwrapped: a fill that raises
-   part-way must leave the unfilled slots reading the region. */
+
+
+
+
+
+
+
 static void *mori_list_Dataptr(SEXP x, Rboolean writable) {
   mori_list_view *view =
     (mori_list_view *) R_ExternalPtrAddr(R_altrep_data1(x));
@@ -1328,7 +1328,7 @@ static void mori_list_Set_elt(SEXP x, R_xlen_t i, SEXP v) {
   SET_VECTOR_ELT(R_altrep_data2(x), i, v);
 }
 
-/* COW: modification produces a regular list */
+
 static SEXP mori_list_Duplicate(SEXP x, Rboolean deep) {
   R_xlen_t n = mori_list_Length(x);
   SEXP result = PROTECT(Rf_allocVector(VECSXP, n));
@@ -1343,11 +1343,11 @@ static SEXP mori_list_Duplicate(SEXP x, Rboolean deep) {
 
 static SEXP mori_dispatch_by_magic(SEXP shm_ptr, const char *err_name);
 
-// SHM extptr finalizers ------------------------------------------------------
 
-/* The name (POSIX) / creator handle (Windows) is released independently
-   by mori_host_finalizer on the chained host_tag extptr — so a consumer
-   keeps reading after the host is GC'd. */
+
+
+
+
 void mori_shm_finalizer(SEXP ptr) {
   mori_shm *shm = (mori_shm *) R_ExternalPtrAddr(ptr);
   if (shm != NULL) {
@@ -1365,20 +1365,20 @@ void mori_host_finalizer(SEXP ptr) {
   }
 }
 
-// SHM keeper wrappers: transfer heap mori_shm ownership to R -----------------
 
-/* Consumer-side: single shm_tag extptr with munmap-only finalizer. Takes
-   ownership of shm; the returned SEXP's finalizer frees it on GC. */
+
+
+
 static SEXP mori_shm_wrap_consumer(mori_shm *shm) {
   SEXP ptr = R_MakeExternalPtr(shm, mori_shm_tag, R_NilValue);
   R_RegisterCFinalizerEx(ptr, mori_shm_finalizer, TRUE);
   return ptr;
 }
 
-/* Producer-side: shm_tag extptr (munmap finalizer) chained to a host_tag
-   extptr (unlink / CloseHandle finalizer) via its protected slot. Takes
-   ownership of shm. The host copy gets the name / Windows handle; shm
-   keeps only the mapping, so munmap and unlink fire independently. */
+
+
+
+
 static SEXP mori_shm_wrap_producer(mori_shm *shm) {
 
   SEXP host_ptr = PROTECT(R_MakeExternalPtr(NULL, mori_host_tag,
@@ -1420,40 +1420,40 @@ static SEXP mori_make_result(mori_shm *shm, SEXP *anchor, int *wrapped) {
   return result;
 }
 
-// Consumer-mapping cache (identifier resolve paths) -----------------------------
 
-/* The wire-resolve paths (the ALTREP Unserialize methods) dedupe consumer
-   mappings per region name: a payload carrying many references to few
-   regions would otherwise multiply mappings on the receiver (Linux caps a
-   process's VMA count — enough nested references against stock limits wedge
-   the resolve with ENOMEM). Process-global, not per-handle: R_Unserialize's
-   ALTREP method gets (class_info, state) only — no handle rides the resolve.
-   Sound because the protocol separates the concerns: mappings are per-region
-   (shared here), refcounts per-view (each resolve fires the resolve hook and
-   each view adds/subs its own count on the shared base). Eviction never
-   unmaps: a live view pins the cached wrap through its keeper chain, so
-   eviction only drops the cache's reference. One behavioral caveat: a cached
-   mapping resolves a name whose region was since unlinked (a forged/stale
-   identifier then reads stale-but-valid pages instead of erroring "not
-   found") — unreachable in-protocol, where the sender's keeper pins the
-   region through the read. */
-static SEXP mori_cache_wraps;  /* VECSXP(MORI_CACHE_MAX), borrowed:
-                                       rooted by the embedder for the session */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+static SEXP mori_cache_wraps;
+
 static char mori_cache_names[MORI_CACHE_MAX][MORI_NAME_MAX];
-static uint8_t mori_cache_len[MORI_CACHE_MAX];   /* 0 = empty slot */
+static uint8_t mori_cache_len[MORI_CACHE_MAX];
 static uint64_t mori_cache_stamp[MORI_CACHE_MAX];
 static uint64_t mori_cache_tick;
 
-/* The name-keyed lookup: the wrap SEXP on a hit (stamp bumped), R_NilValue
-   on a miss or a finalized entry (the caller re-opens and re-stores). A
-   forked child inherits the entries — the mappings are its own; an entry
-   finalized before the fork reads as a miss and reopens. */
+
+
+
+
 static SEXP mori_cache_find(const char *name, size_t len) {
   for (int i = 0; i < MORI_CACHE_MAX; i++)
     if (mori_cache_len[i] == len &&
         memcmp(mori_cache_names[i], name, len) == 0) {
       SEXP wrap = VECTOR_ELT(mori_cache_wraps, i);
-      if (R_ExternalPtrAddr(wrap) == NULL) return R_NilValue;  /* finalized */
+      if (R_ExternalPtrAddr(wrap) == NULL) return R_NilValue;
       mori_cache_stamp[i] = ++mori_cache_tick;
       return wrap;
     }
@@ -1469,19 +1469,19 @@ static void mori_cache_store(const char *name, size_t len, SEXP wrap) {
     }
     if (mori_cache_stamp[i] < mori_cache_stamp[slot]) slot = i;
   }
-  SET_VECTOR_ELT(mori_cache_wraps, slot, wrap);  /* the evicted LRU drops to GC */
+  SET_VECTOR_ELT(mori_cache_wraps, slot, wrap);
   memcpy(mori_cache_names[slot], name, len);
   mori_cache_len[slot] = (uint8_t) len;
   mori_cache_stamp[slot] = ++mori_cache_tick;
 }
 
-/* The single home of the resolve paths' consumer open: cache consult, then
-   the embedder's open hook or the default fully-RO open, wrapped and cached.
-   The resolve hook is the call sites', fired per resolve (the counted add
-   belongs to the view, not the mapping) — never inside this miss branch, or
-   a cache hit would skip it. Returns the wrap UNPROTECTED — the caller
-   PROTECTs (nothing allocates between). The _or_null form lets the caller
-   shape the gone-region error (the remote-leaf reader's decline). */
+
+
+
+
+
+
+
 static SEXP mori_open_consumer_or_null(const char *name) {
   size_t len = strlen(name);
   SEXP wrap = mori_cache_find(name, len);
@@ -1501,18 +1501,18 @@ static SEXP mori_open_consumer(const char *name) {
   return wrap;
 }
 
-// String write helper (shared by standalone and list paths) -------------------
 
-/* Returns total bytes written (including alignment padding). Every
-   section is written in full — validity starts all-present with NA bits
-   cleared in the loop, offsets one running store per element (the
-   geometry 64-byte aligns the section, so the cast is safe), encoding
-   one bulk fill on the foreign path (the gate has already excluded
-   latin1/bytes; UTF-8 marks and validated ASCII both read correctly as
-   UTF-8, and the foreign reader skips its native-mark validation
-   defense) against per-element marks same-language (the wire contract
-   pins them) — the inter-section alignment gaps are never written and
-   carry nothing a reader consults (every access is geometry-keyed). */
+
+
+
+
+
+
+
+
+
+
+
 _Static_assert(MORI_HEADER_SIZE % _Alignof(int64_t) == 0 &&
                MORI_ALIGN64(MORI_MORL_ENTRY_OFF(1)) %
                _Alignof(int64_t) == 0 &&
@@ -1579,13 +1579,13 @@ static size_t mori_string_data_size(SEXP x) {
   return mori_size_add(g.data, str_bytes, &total) ? total : 0;
 }
 
-// .Call entry points: host-side SHM creation ---------------------------------
 
-// Recursive size/write helpers for nested list regions -----------------------
 
-/* The pre-measured string-leaf sums' cursor (the pre-measured size pass):
-   one consumption per STRSXP leaf, in the tree's pre-order. NULL walks
-   the leaves itself. */
+
+
+
+
+
 typedef struct {
   const size_t *p;
   size_t left;
@@ -1600,25 +1600,25 @@ static size_t mori_nested_write(unsigned char *base, size_t capacity,
 static int mori_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
                                     int64_t *attrs, int *na_free);
 
-/* Total bytes occupied by a MORL region for VECSXP x, including header,
-   directory, elements (recursing into VECSXP/LISTSXP children), trailing
-   attrs, and all 64-byte alignment padding. Caller passes a VECSXP; any
-   LISTSXP children are coerced locally during recursion. The foreign
-   staging mode adds the validity tail's reserve (the write spends it
-   only where NAs are present, so the write returns at most this).
-   ok is NULL on the host path. When non-NULL (the embedder layout oracle),
-   each node is vetted before sizing and the first rejection sets *ok = 0 and
-   bails out with return 0: an ALTREP node that is neither a view
-   nor directly readable with no keeper chain (mori_altrep_readable)
-   would materialize through DATAPTR_RO at write or duplicate a wire
-   identity (a compact 1:1e8 becomes an 800 MB memcpy). The foreign mode
-   relaxes this: the foreign filter has already vetted the tree, and the
-   write copies any atomic ALTREP through *_GET_REGION. */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 static size_t mori_nested_size(SEXP x, int *ok, void *shared, int foreign,
                                     mori_sump *sp,
                                     mori_layout_plan *plan) {
 
-  R_CheckStack();   /* deep trees must raise here, not segfault below */
+  R_CheckStack();
   R_xlen_t n = XLENGTH(x);
   size_t total, valid_reserve = 0;
   if ((uint64_t) n > INT32_MAX ||
@@ -1746,10 +1746,10 @@ static size_t mori_nested_size(SEXP x, int *ok, void *shared, int foreign,
   return total <= INT64_MAX ? total : 0;
 }
 
-/* Returns total bytes written (mori_nested_size(x) exactly when
-   foreign == 0; at most it in the foreign staging mode, the difference the
-   clean leaves' unspent validity bytes). A plan supplies each attribute
-   blob's recorded size; string and serialized leaves report their own. */
+
+
+
+
 static size_t mori_nested_write(unsigned char *base, size_t capacity,
                                      SEXP x, int foreign, int clear_header,
                                      mori_layout_plan *plan) {
@@ -1764,8 +1764,8 @@ static size_t mori_nested_write(unsigned char *base, size_t capacity,
     Rf_error("mori: list layout geometry overflow");
   mori_need(capacity, 0, cur);
 
-  /* Nested headers always clear here. A staged root's band was cleared by
-     its zc checkout; direct roots retain the self-clearing contract. */
+
+
   if (clear_header)
     mori_fill(base, capacity, MORI_ZC_REFCOUNT_OFF, 0,
                    MORI_HEADER_SIZE - MORI_ZC_REFCOUNT_OFF);
@@ -1903,12 +1903,12 @@ static size_t mori_nested_write(unsigned char *base, size_t capacity,
   UNPROTECT(1);
 
   if (foreign) {
-    /* The validity tail: a bitmap per NA-capable atomic leaf, built from
-       the just-written data and spent only where NAs are present, then
-       the n-entry table — a clean run collapses to the header's
-       known-NA-free and no tail bytes, but only when every remote leaf
-       claims known-NA-free too (the header never speaks for a remote
-       column: no bitmap and no count from one). */
+
+
+
+
+
+
     size_t table_size;
     if (!mori_size_mul((size_t) n, 16, &table_size))
       Rf_error("mori: validity table geometry overflow");
@@ -2027,9 +2027,9 @@ static void mori_shm_create_failed(int category, size_t requested) {
            sizebuf, summary, hint[0] != '\0' ? ". " : "", hint);
 }
 
-/* MORH layout size: 64-byte header + data + attrs, plus the foreign
-   staging mode's validity reserve (the write spends the bitmap bytes
-   only when NAs are present, so the write returns at most this). */
+
+
+
 static size_t morh_size(SEXP x, int foreign, mori_layout_plan *plan) {
   size_t data_size, total;
   if (!mori_size_mul((size_t) XLENGTH(x),
@@ -2054,14 +2054,14 @@ static size_t morh_size(SEXP x, int foreign, mori_layout_plan *plan) {
   return total <= INT64_MAX ? total : 0;
 }
 
-/* MORH write: header (reserved bytes zeroed) + bare data + attrs, then
-   the foreign staging mode's validity section — the bitmap built from
-   the just-written data, spent only when NAs are present (a clean vector
-   stamps known-NA-free); the returned total is the actual bytes used.
-   Header fields are written last, once the counted attr write reports
-   its size. An ALTREP with no readable pointer (a top-level ALTREP
-   atomic admitted on a foreign handle, zc.c's baseline) copies through
-   *_GET_REGION — never expanded on the sender. */
+
+
+
+
+
+
+
+
 static size_t morh_write(unsigned char *base, size_t capacity, SEXP x,
                          int foreign, int clear_header,
                          mori_layout_plan *plan) {
@@ -2142,18 +2142,18 @@ static size_t morh_write(unsigned char *base, size_t capacity, SEXP x,
   return total;
 }
 
-/*
- * MORS region layout:
- *   Bytes 0-3:   uint32_t magic (MORI_MAGIC_STR, "MORS")
- *   Bytes 4-7:   int32_t  attrs_size
- *   Bytes 8-15:  int64_t  n (string count)
- *   Bytes 16-23: int64_t  str_size (the string block's byte size)
- *   Bytes 24-31: reserved (zero) — embedder cross-process state
- *   Bytes 32-35: uint32_t flags (bit 0: S4 object bit)
- *   Bytes 36-63: reserved (zero)
- *   Byte 64+:    the string block (mori.h, mori_str_geometry), then
- *                the attrs blob at 64 + str_size
- */
+
+
+
+
+
+
+
+
+
+
+
+
 
 static size_t mors_size(SEXP x, mori_layout_plan *plan) {
   size_t str_size = mori_string_data_size(x);
@@ -2170,9 +2170,9 @@ static size_t mors_size(SEXP x, mori_layout_plan *plan) {
   return total;
 }
 
-/* The block write reports its exact size, so no separate sizing walk;
-   header fields are written last, once both sizes are known. The string
-   block carries its own validity bitmap — no header section. */
+
+
+
 static size_t mors_write(unsigned char *base, size_t capacity, SEXP x,
                          int foreign, int clear_header,
                          mori_layout_plan *plan) {
@@ -2229,15 +2229,15 @@ static size_t mori_table_total(mori_layout_plan *plan, size_t content) {
   return total;
 }
 
-/* Shared size dispatcher for the host (mori_create) and embedder
-   (mori_layout_size) paths. ok == NULL vets nothing — the host path
-   materializes foreign ALTREPs through DATAPTR_RO at write. The embedder
-   oracle passes &ok: the root is vetted here and every descendant inside
-   mori_nested_size (list trees recurse; everything else is a leaf), and
-   the first rejection sets *ok = 0 and yields a 0 return; the foreign
-   staging mode relaxes the ALTREP rejection (the write copies through
-   *_GET_REGION). Non-layoutable types also return 0 — never ambiguous:
-   every region opens with a 64-byte header. */
+
+
+
+
+
+
+
+
+
 static size_t mori_layout_size_impl(SEXP x, int *ok, void *shared,
                                          int foreign, mori_sump *sp,
                                          mori_layout_plan *plan) {
@@ -2247,7 +2247,7 @@ static size_t mori_layout_size_impl(SEXP x, int *ok, void *shared,
     }
   }
   int type = TYPEOF(x);
-  /* An S4 pairlist root passes through: VECSXP coercion drops the bit. */
+
   if (type == LISTSXP && Rf_isS4(x)) return 0;
   if (type == VECSXP || type == LISTSXP) {
     if (type == LISTSXP) {
@@ -2342,14 +2342,14 @@ size_t mori_layout_write_plan(unsigned char *base, size_t capacity,
 }
 
 
-/* Until the producer wrap is preserved the fresh region is C-owned;
-   afterwards its two finalizers own the mapping and name. */
+
+
 struct mori_write_ctx {
   mori_shm *shm;
   SEXP x;
   SEXP cont;
   SEXP shm_ptr;
-  SEXP result;          /* set on success; protected by the caller */
+  SEXP result;
   SEXP owners;
   SEXP outer_owners;
   size_t total;
@@ -2372,12 +2372,12 @@ static SEXP mori_write_run(void *data) {
   c->result = mori_make_result(c->shm, &c->shm_ptr, &c->wrapped);
   R_SetExternalPtrProtected(R_ExternalPtrProtected(c->shm_ptr),
                             VECTOR_ELT(c->owners, 0));
-  /* the result crosses in the ctx (the caller protects it on arrival —
-     nothing allocates in between), never the unwind channel or a container
-     slot: an R_UnwindProtect return value arrives shared (NAMED) and a
-     VECSXP slot references it (REFCNT). The view must leave NAMED 0 so a
-     first in-place write COWs in place rather than duplicating off the
-     class. */
+
+
+
+
+
+
   return R_NilValue;
 }
 
@@ -2396,9 +2396,9 @@ static void mori_write_cleanup(void *data, Rboolean jump) {
   }
 }
 
-/* Whether a view's value differs from its region's. The compare runs once
-   per writable pointer request, and only here: the region stays mapped
-   through the keeper chain after the release fires. */
+
+
+
 static int mori_diverged(SEXP x) {
   if (TYPEOF(x) == VECSXP) return mori_written(x);
   SEXP d2 = R_altrep_data2(x);
@@ -2407,7 +2407,7 @@ static int mori_diverged(SEXP x) {
   if (TYPEOF(x) == STRSXP) {
     mori_str *s = (mori_str *) addr;
     if (s->diverged == MORI_DIVERGED_UNKNOWN) {
-      /* CHARSXPs are interned: pointer equality is value equality */
+
       int differs = 0;
       for (R_xlen_t i = 0; i < s->length && !differs; i++) {
         SEXP elt = mori_string_elt_shm(s, i);
@@ -2425,12 +2425,12 @@ static int mori_diverged(SEXP x) {
   return v->diverged;
 }
 
-/* Unified entry point: a view whose value is still its region's returns
-   unchanged (idempotent); a diverged view is written to a new region like
-   the plain value it reads as. Layoutable types size, allocate, and write
-   through the shared layout dispatchers; a 0 size means pass-through. A
-   LISTSXP root is coerced once per dispatcher — pairlist roots are rare
-   enough to pay that for a single dispatch. */
+
+
+
+
+
+
 SEXP mori_create(SEXP x) {
   if (mori_view_check(x) && !mori_diverged(x)) return x;
 
@@ -2465,11 +2465,11 @@ SEXP mori_create(SEXP x) {
   return result;
 }
 
-// .Call entry points: daemon-side SHM open and wrap --------------------------
 
-/* All three open_* take an already-wrapped shm_ptr (shm_tag extptr) that the
-   caller has PROTECTed. The shm_ptr flows through as the keeper for the
-   returned ALTREP's data1 extptr, pinning the mapping to its lifetime. */
+
+
+
+
 
 static SEXP mori_open_list(SEXP shm_ptr) {
   mori_shm *shm = (mori_shm *) R_ExternalPtrAddr(shm_ptr);
@@ -2534,7 +2534,7 @@ static SEXP mori_open_string(SEXP shm_ptr) {
   return result;
 }
 
-/* On unknown magic, errors — GC cleans up shm_ptr's finalizer after longjmp. */
+
 static SEXP mori_dispatch_by_magic(SEXP shm_ptr, const char *err_name) {
   mori_shm *shm = (mori_shm *) R_ExternalPtrAddr(shm_ptr);
   unsigned char *base = (unsigned char *) shm->addr;
@@ -2547,10 +2547,10 @@ static SEXP mori_dispatch_by_magic(SEXP shm_ptr, const char *err_name) {
            err_name != NULL ? err_name : "");
 }
 
-/* Malformed input (wrong type/length, NA, or not a recognized SHM identifier)
-   returns NULL silently. A well-formed identifier that fails to open or
-   has unexpected magic bytes errors with a specific message. Accepts both
-   bare prefix form (root) and bracketed path form (sub-object). */
+
+
+
+
 SEXP mori_shm_open_and_wrap(SEXP name) {
 
   if (TYPEOF(name) != STRSXP || XLENGTH(name) != 1)
@@ -2568,8 +2568,8 @@ int mori_view_check(SEXP x) {
     R_ExternalPtrTag(d1) == mori_owned_tag;
 }
 
-/* A list view's data2 is a read cache until the view is detached, so
-   reads alone never mark it written. */
+
+
 int mori_written(SEXP x) {
   if (TYPEOF(x) != VECSXP) return R_altrep_data2(x) != R_NilValue;
   mori_list_view *view =
@@ -2577,10 +2577,10 @@ int mori_written(SEXP x) {
   return view != NULL && view->detached;
 }
 
-/* The remote-leaf writer's gate (mori.h): the REF tier's predicate — an
-   unwritten view — plus no local attributes: a remote leaf carries the
-   referenced column's own attributes, so a locally attributed view would
-   silently downgrade. */
+
+
+
+
 int mori_refable(SEXP x) {
   return mori_view_check(x) && !mori_written(x) && !ANY_ATTRIB(x);
 }
@@ -2643,12 +2643,12 @@ SEXP mori_remote_id(SEXP x) {
   return id;
 }
 
-/* Only names matching the region name grammar are ever unlinked, so
-   unrelated names are silently ignored. */
+
+
 SEXP mori_prune(void) {
   int n = 0;
   char **list = mori_shm_reap(&n);
-  if (n == 0) return R_NilValue;                  /* list is NULL when n == 0 */
+  if (n == 0) return R_NilValue;
   SEXP out = PROTECT(Rf_allocVector(STRSXP, n));
   for (int i = 0; i < n; i++) {
     SET_STRING_ELT(out, i, Rf_mkChar(list[i]));
@@ -2659,15 +2659,15 @@ SEXP mori_prune(void) {
   return out;
 }
 
-// ALTREP serialization hooks --------------------------------------------------
 
-/* All four Serialized_state methods emit the same string form as
-   mori_shm_name (the .Call): bare prefix for root standalones, prefix +
-   bracketed 1-based path for sub-objects. mori_format_chain is the single
-   source of truth shared with mori_shm_name. On overflow / malformed
-   chain, and for a written view, fall back to materialization. The string
-   class wraps materialized states in a length-1 VECSXP (see mori_wrap_string_state) so that a bare
-   STRSXP state is always an identifier. */
+
+
+
+
+
+
+
+
 
 static SEXP mori_vec_Serialized_state(SEXP x) {
   SEXP data2 = R_altrep_data2(x);
@@ -2691,11 +2691,11 @@ static SEXP mori_vec_Serialized_state(SEXP x) {
   return mat;
 }
 
-/* Wrap a materialized string vector in a length-1 VECSXP so the wire form
-   is unambiguous: a bare STRSXP state is always an SHM identifier, and the
-   materialized data — whose content could itself look like an identifier —
-   is never mistaken for one. The fallback paths are cold (COW or nesting
-   beyond MORI_MAX_PATH), so the wrapper costs nothing on the hot path. */
+
+
+
+
+
 static SEXP mori_wrap_string_state(SEXP x) {
   SEXP state = PROTECT(Rf_allocVector(VECSXP, 1));
   SET_VECTOR_ELT(state, 0, x);
@@ -2751,14 +2751,14 @@ static SEXP mori_list_Serialized_state(SEXP x) {
   return mat;
 }
 
-/* path has length >= 1. Intermediate steps must be VECSXP children
-   (nested MORL regions); the final step is the leaf. keeper anchors the
-   chain (the caller's region wrap — shm_ptr below, or an embedder's). */
+
+
+
 SEXP mori_walk_path(unsigned char *base, int64_t region_size,
                     const int32_t *path, int path_len, SEXP keeper) {
   if (path_len <= 0) Rf_error("mori: empty view path");
 
-  /* Root view: uniform chain shape with mori_open_list. */
+
   SEXP root_view = PROTECT(mori_make_extptr(
     base, region_size, MORI_INDEX_NONE, keeper, NULL, NULL
   ));
@@ -2789,8 +2789,8 @@ SEXP mori_walk_path(unsigned char *base, int64_t region_size,
     if (mori_oob(data_offset, data_size, cur_region_size))
       Rf_error("mori: invalid nested region");
 
-    /* Bare extptr: no ALTLIST wrapper, no attr restore (intermediate is
-       never observed; only its index in the keeper chain matters). */
+
+
     REPROTECT(child = mori_make_extptr(
       cur_base + data_offset, data_size, idx, cur_keeper, NULL, NULL
     ), child_idx);
@@ -2831,12 +2831,12 @@ SEXP mori_resolve_id(const char *id, SEXP keeper) {
   return result;
 }
 
-// Remote-leaf (MORL directory tag 33) reader ------------------------------------
 
-/* The resolved leaf's descriptor for a bare-name reference: length and
-   attrs-blob size off the root header, whose magic is re-checked against peer
-   rewrites, and whether the form records known-NA-free — an MORH header pair
-   does; a bare MORS root and an MORL root do not. */
+
+
+
+
+
 static void mori_root_descriptor(const unsigned char *base,
                                       size_t region_size, int64_t *length,
                                       int64_t *attrs,
@@ -2868,9 +2868,9 @@ static void mori_root_descriptor(const unsigned char *base,
   }
 }
 
-/* The re-validation is the resolve-side discipline: the walk that produced
-   a view ran over the same pages, but a re-sent view resolves against the
-   region as it is now — a peer may have rewritten a directory entry since. */
+
+
+
 int mori_path_entry(const unsigned char *base, int64_t region_size,
                          const int32_t *path, int path_len,
                          const unsigned char **leaf_base,
@@ -2895,11 +2895,11 @@ int mori_path_entry(const unsigned char *base, int64_t region_size,
   return 0;
 }
 
-/* The resolved leaf's descriptor for a path reference: the terminal
-   directory entry through mori_path_entry — the view layer's one read
-   of MORL leaf validity (R reads NA in-band otherwise). A known-NA-free
-   record exists only on an atomic leaf's pair or a chained remote leaf's —
-   STR, serialized and nested-list entries record none. */
+
+
+
+
+
 static void mori_path_descriptor(unsigned char *base, int64_t region_size,
                                       const int32_t *path, int path_len,
                                       int64_t *length, int64_t *attrs,
@@ -2916,10 +2916,10 @@ static void mori_path_descriptor(unsigned char *base, int64_t region_size,
     (mori_ext_atomic_tag_ok(tag) || tag == MORI_TAG_REF);
 }
 
-/* A REF-able view's referenced-leaf descriptor for the remote-leaf write:
-   the view's identifier resolved against its own region — the
-   chain terminus's MORH/MORS/MORL header for a bare name, the terminal
-   directory entry for a path. */
+
+
+
+
 static int mori_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
                                     int64_t *attrs, int *na_free) {
   char shm_name[MORI_NAME_MAX];
@@ -2939,13 +2939,13 @@ static int mori_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
   return 0;
 }
 
-/* Resolves through the one path (parse, the consumer-mapping cache, magic
-   dispatch or the path walk), validates the claims against the resolved
-   leaf, and only then fires the resolve hook (the counted add — a decline
-   holds no transient count). The resolved view chains to the
-   consumer-mapping wrap, not the parent: its region is not the parent's.
-   Every decline is the corrupt-or-newer shape — behind the capability
-   gate, meeting one unadvertised is exactly that. */
+
+
+
+
+
+
+
 static SEXP mori_unwrap_remote(unsigned char *base, int64_t region_size,
                                     int32_t index, int root) {
 
@@ -2998,13 +2998,13 @@ static SEXP mori_unwrap_remote(unsigned char *base, int64_t region_size,
 
 
 
-/* Vec and list classes: a STRSXP state is always an SHM identifier (their
-   materialized fallbacks are atomic vectors or VECSXP, never STRSXP), so a
-   probe miss means a corrupt stream. A well-formed identifier whose region
-   is gone errors inside mori_shm_open_and_wrap (corruption, not user
-   data). Any other state is materialized data, returned as-is (R restores
-   ALTREP attributes separately). The string class has its own method
-   below, since both of its wire forms are string-like. */
+
+
+
+
+
+
+
 static SEXP mori_Unserialize(SEXP class_info, SEXP state) {
   (void) class_info;
   if (TYPEOF(state) == STRSXP) {
@@ -3015,10 +3015,10 @@ static SEXP mori_Unserialize(SEXP class_info, SEXP state) {
   return state;
 }
 
-/* String class: the identifier form is a bare STRSXP; the materialized
-   fallback is wrapped in a length-1 VECSXP (see mori_wrap_string_state).
-   The forms are disjoint by construction, so anything else is a corrupt
-   stream. */
+
+
+
+
 static SEXP mori_string_Unserialize(SEXP class_info, SEXP state) {
   (void) class_info;
   if (TYPEOF(state) == VECSXP && XLENGTH(state) == 1 &&
@@ -3031,7 +3031,7 @@ static SEXP mori_string_Unserialize(SEXP class_info, SEXP state) {
   Rf_error("mori: invalid serialized state for a shared string vector");
 }
 
-// ALTREP class registration ---------------------------------------------------
+
 
 typedef R_altrep_class_t (*mori_make_class_fn)(const char *, const char *,
                                                DllInfo *);
@@ -3059,8 +3059,8 @@ void mori_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   mori_owned_tag = Rf_install(MORI_TAG_OWNED);
   mori_root_tag = Rf_install(MORI_TAG_ROOT);
 
-  /* the integer64 class singleton: a STRSXP does not self-root like an
-     interned tag, so preserve it explicitly */
+
+
   mori_int64_class = Rf_mkString("integer64");
   R_PreserveObject(mori_int64_class);
 
