@@ -14,13 +14,13 @@
 Source:
 [`DESCRIPTION`](https://github.com/r-lib/mori/blob/main/DESCRIPTION)
 
-Gao C (2026). *mori: Shared Memory for R Objects*. R package version
+Gao C (2027). *mori: Shared Memory for R Objects*. R package version
 0.3.0.9000, <https://mori.r-lib.org>.
 
     @Manual{,
       title = {mori: Shared Memory for R Objects},
       author = {Charlie Gao},
-      year = {2026},
+      year = {2027},
       note = {R package version 0.3.0.9000},
       url = {https://mori.r-lib.org},
     }

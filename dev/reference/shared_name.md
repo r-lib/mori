@@ -42,10 +42,10 @@ open a shared region by name.
 ``` r
 x <- share(1:100)
 shared_name(x)
-#> [1] "/mori_1a33_7e07dd7"
+#> [1] "/mori_1977_7dee4e29"
 
 # A sub-object extracted from a shared list carries a bracketed index path:
 lst <- share(list(a = 1:3, b = letters))
 shared_name(lst[[2]])
-#> [1] "/mori_1a33_7e07dd8[2]"
+#> [1] "/mori_1977_7dee4e2a[2]"
 ```
